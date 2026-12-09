@@ -1,0 +1,1304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Session Ledger — Threat Classification Desk</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --paper: #EFE9DC;
+      --paper-2: #E8E0CE;
+      --ink: #1C1B19;
+      --ink-2: #55504A;
+      --ink-3: #8A8479;
+      --rule: #CFC5AE;
+      --block: #B93217;
+      --review: #C28A1B;
+      --review-ink: #8A5E0B;
+      --allow: #8A857B;
+      --link: #2B4A6F;
+      --serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+      --mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--paper); }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: var(--serif);
+      font-size: 17px;
+      line-height: 1.45;
+      font-variant-numeric: tabular-nums lining-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+    .hidden { display: none !important; }
+    .mono { font-family: var(--mono); }
+    .fine { font: 400 12px/1.4 var(--mono); color: var(--ink-2); }
+    a { color: var(--link); }
+    button, select, input { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+    code { font-family: var(--mono); font-size: 0.86em; background: var(--paper-2); padding: 1px 4px; }
+
+    /* ---- Masthead ---- */
+    .masthead { border-bottom: 4px double var(--ink); }
+    .mast-top { display: flex; justify-content: space-between; gap: 12px; padding: 14px 0 0; flex-wrap: wrap; }
+    .mast-main { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; padding: 6px 0 16px; }
+    .title { margin: 0; font-weight: 500; font-size: clamp(40px, 6vw, 68px); line-height: 1; letter-spacing: -0.025em; }
+    .subtitle { margin: 8px 0 0; font-style: italic; color: var(--ink-2); font-size: 19px; }
+    .mast-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .status { display: inline-flex; align-items: center; gap: 8px; font: 500 12px var(--mono); letter-spacing: .04em; padding: 0 4px; }
+    .status i { width: 9px; height: 9px; background: var(--allow); display: inline-block; }
+    .status[data-state="live"] i { background: var(--link); }
+    .status[data-state="polling"] i { background: var(--review); }
+    .status[data-state="error"] i { background: var(--block); }
+    .btn {
+      background: transparent; border: 1px solid var(--ink); padding: 7px 14px;
+      font: 500 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer;
+    }
+    .btn:hover { background: var(--paper-2); }
+    .btn-solid { background: var(--ink); color: var(--paper); }
+    .btn-solid:hover { background: #3a3833; }
+    .select-wrap select, .filters select, .filters input[type="text"], .drawer input {
+      background: var(--paper); border: 1px solid var(--ink); padding: 7px 10px; font: 400 12.5px var(--mono); border-radius: 0;
+    }
+    .tabs { display: flex; gap: 28px; border-top: 1px solid var(--ink); }
+    .tab {
+      background: none; border: 0; border-bottom: 3px solid transparent; padding: 12px 0 9px; cursor: pointer;
+      font: 500 12.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2);
+    }
+    .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+    .tab:hover { color: var(--ink); }
+
+    /* ---- Drawer + banner ---- */
+    .drawer { background: var(--paper-2); border-bottom: 1px solid var(--ink); }
+    .drawer-inner { display: grid; grid-template-columns: 1.3fr 1fr; gap: 32px; padding: 22px 0; }
+    .drawer h2 { margin: 0 0 4px; font-size: 21px; font-weight: 500; }
+    .drawer label { display: block; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; margin: 14px 0 5px; }
+    .drawer input { width: 100%; }
+    .drawer .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+    .drawer pre { margin: 0; padding: 12px; background: var(--paper); border: 1px solid var(--rule); font: 400 11.5px/1.55 var(--mono); overflow-x: auto; }
+    .drawer .sqlhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .err { margin-top: 12px; padding: 8px 10px; border: 1px solid var(--block); color: var(--block); font: 400 12px var(--mono); }
+    .banner { margin: 22px auto 0; border: 1px solid var(--ink); padding: 14px 18px; display: flex; justify-content: space-between; gap: 16px; align-items: center; flex-wrap: wrap; }
+    .banner b { font-weight: 600; }
+
+    /* ---- Views ---- */
+    main { padding-bottom: 80px; }
+    .lede { padding: 36px 0 20px; }
+    .kicker { font: 500 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-2); margin: 0 0 12px; }
+    .headline { margin: 0; font-weight: 500; font-size: clamp(38px, 6.4vw, 84px); line-height: 1.02; letter-spacing: -0.03em; }
+    .headline-sm { margin: 0; font-weight: 500; font-size: clamp(30px, 4.4vw, 52px); line-height: 1.06; letter-spacing: -0.02em; max-width: 18em; }
+    .t-block { color: var(--block); }
+    .t-review { color: var(--review-ink); }
+    .standfirst { margin: 16px 0 0; max-width: 46em; font-style: italic; font-size: 20px; color: var(--ink-2); }
+    .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-top: 2px solid var(--ink); margin-top: 44px; padding-top: 8px; }
+    .section-head h3 { margin: 0; font-weight: 600; font-size: 22px; letter-spacing: -0.01em; }
+    .marginnote { border-left: 3px solid var(--ink); padding: 2px 0 2px 14px; margin: 18px 0 0; max-width: 46em; color: var(--ink-2); font-style: italic; }
+
+    /* ---- Stamps ---- */
+    .stamp { display: inline-block; font: 600 10.5px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; border: 1.5px solid currentColor; padding: 4px 6px 3px; white-space: nowrap; }
+    .s-block { color: var(--block); }
+    .s-review { color: var(--review-ink); }
+    .s-allow { color: var(--ink-2); }
+    .s-aggregate { color: var(--link); }
+
+    /* ---- Checkpoint lanes ---- */
+    .lanebar { display: flex; height: 20px; border: 1px solid var(--ink); background: var(--paper); }
+    .seg-allow { background: var(--allow); opacity: .45; }
+    .seg-unknown { background: repeating-linear-gradient(90deg, transparent 0 4px, var(--rule) 4px 5px); }
+    .seg-review { background: repeating-linear-gradient(135deg, var(--review) 0 5px, #E0B04E 5px 8px); }
+    .seg-block { background: var(--block); }
+    .lane-cols { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 14px; }
+    .lane { padding: 4px 22px 6px 0; }
+    .lane + .lane { border-left: 1px solid var(--rule); padding-left: 22px; }
+    .lane-num { font-size: 52px; line-height: 1.05; font-weight: 500; letter-spacing: -0.02em; margin-top: 10px; }
+    .lane-pct { font: 400 12px var(--mono); color: var(--ink-2); min-height: 18px; }
+    .lane-note { margin: 8px 0 0; font-size: 15px; color: var(--ink-2); }
+
+    /* ---- Ledger tables ---- */
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+    .two-col .section-head { margin-top: 44px; }
+    table { width: 100%; border-collapse: collapse; }
+    .ledger th { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; text-align: left; color: var(--ink-2); padding: 10px 8px 6px 0; border-bottom: 1px solid var(--ink); }
+    .ledger td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+    .ledger .r, .ledger th.r { text-align: right; }
+    .ledger .rname { font-size: 16px; }
+    .ledger .empty { color: var(--ink-2); font-style: italic; padding: 18px 0; }
+    .barcell { width: 28%; }
+    .ibar { display: block; height: 9px; background: var(--ink); }
+    .ibar.b-BLOCK { background: var(--block); }
+    .ibar.b-REVIEW { background: repeating-linear-gradient(135deg, var(--review) 0 5px, #E0B04E 5px 8px); }
+    .ibar.b-AGGREGATE { background: var(--link); }
+
+    /* ---- Charts ---- */
+    svg text { font-family: var(--mono); }
+    .chart svg, .cliff { width: 100%; height: auto; display: block; overflow: visible; }
+    svg .grid { stroke: var(--rule); stroke-width: 1; }
+    svg .axis { fill: var(--ink-3); font-size: 10px; }
+    svg .val { fill: var(--ink-2); font-size: 10px; }
+    svg .bar.base { fill: var(--allow); opacity: .5; }
+    svg .bar.block { fill: var(--block); }
+    svg .bar.review { fill: var(--review); }
+    svg .thr { stroke: var(--ink); stroke-dasharray: 3 3; stroke-width: 1; }
+    svg .thrlabel { fill: var(--ink); font-size: 10px; font-weight: 600; letter-spacing: .06em; }
+    .key { display: flex; gap: 16px; margin-top: 8px; font: 400 12px var(--mono); color: var(--ink-2); }
+    .key i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; }
+    .cliffs { display: grid; grid-template-columns: 1fr 1fr; gap: 30px 40px; margin-top: 18px; }
+    .cliffs h4 { margin: 0 0 2px; font-size: 18px; font-weight: 600; }
+    .cliffs p { margin: 0 0 6px; font-size: 14px; color: var(--ink-2); }
+    .sigrow { display: grid; grid-template-columns: 190px 1fr 70px; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+    .sigrow .ibar { background: var(--ink); }
+    .sigrow .v { font: 400 12px var(--mono); text-align: right; color: var(--ink-2); }
+
+    /* ---- Feed ---- */
+    .filters { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+    .filters input[type="text"] { width: 240px; }
+    .table-wrap { overflow-x: auto; }
+    .feed th { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; text-align: left; border-bottom: 2px solid var(--ink); padding: 8px 10px; white-space: nowrap; }
+    .feed td { border-bottom: 1px solid var(--rule); padding: 8px 10px; font: 400 12.5px/1.35 var(--mono); white-space: nowrap; }
+    .feed tr:hover td { background: var(--paper-2); }
+    .feed td.evi { max-width: 360px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+    .feed td.ip { color: var(--link); }
+    .feed td.empty { text-align: center; padding: 36px 0; color: var(--ink-2); font-style: italic; font-family: var(--serif); font-size: 16px; }
+    .riskcell { display: flex; align-items: center; gap: 8px; }
+    .riskcell .ibar { width: 54px; height: 6px; }
+    .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+    .pager .btn[disabled] { opacity: .35; cursor: default; }
+
+    /* ---- Audit ---- */
+    .audit-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 6px 0 0; }
+    .check { display: inline-flex; gap: 8px; align-items: center; font: 400 12.5px var(--mono); cursor: pointer; }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 22px; border-top: 2px solid var(--ink); }
+    .metric { padding: 14px 20px 10px 0; }
+    .metric + .metric { border-left: 1px solid var(--rule); padding-left: 20px; }
+    .metric .k { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); }
+    .metric .n { font-size: 50px; line-height: 1.08; font-weight: 500; letter-spacing: -0.02em; }
+    .metric .f { font: 400 11.5px var(--mono); color: var(--ink-3); }
+    .audit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+    .cm td, .cm th { border: 1px solid var(--ink); padding: 12px 14px; text-align: center; }
+    .cm th { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; background: var(--paper-2); }
+    .cm td .n { font-size: 34px; font-weight: 500; line-height: 1.1; }
+    .cm td .l { font: 400 11px var(--mono); color: var(--ink-2); }
+    .cm .good { background: rgba(43,74,111,.08); }
+    .cm .bad { background: rgba(185,50,23,.07); }
+    .wf { display: flex; height: 26px; border: 1px solid var(--ink); margin-top: 18px; }
+    .wf .seg-caught { background: var(--block); }
+    .wf .seg-missed { background: repeating-linear-gradient(135deg, var(--allow) 0 5px, #B3AEA2 5px 8px); }
+    .wf-labels { display: flex; justify-content: space-between; margin-top: 8px; font: 400 12.5px var(--mono); }
+
+    /* ---- Toasts ---- */
+    .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 50; pointer-events: none; }
+    .toast { pointer-events: auto; background: var(--ink); color: var(--paper); padding: 10px 14px; font: 500 12px var(--mono); max-width: 360px; transition: opacity .3s; }
+    .toast.error { background: var(--block); }
+
+    @media (max-width: 860px) {
+      .wrap { padding: 0 18px; }
+      .drawer-inner, .two-col, .audit-grid, .cliffs { grid-template-columns: 1fr; }
+      .lane-cols { grid-template-columns: 1fr; }
+      .lane + .lane { border-left: 0; border-top: 1px solid var(--rule); padding-left: 0; margin-top: 10px; padding-top: 10px; }
+      .metrics { grid-template-columns: 1fr 1fr; }
+      .metric:nth-child(3) { border-left: 0; padding-left: 0; }
+      .tabs { gap: 18px; overflow-x: auto; }
+      .sigrow { grid-template-columns: 120px 1fr 56px; }
+    }
+    @media print {
+      .noprint { display: none !important; }
+      body { background: #fff; }
+      .masthead { border-bottom-width: 2px; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="toastContainer" class="toasts"></div>
+
+  <header class="masthead">
+    <div class="wrap">
+      <div class="mast-top">
+        <span class="fine">Cloudflare Worker &rarr; Supabase record</span>
+        <span class="fine" id="syncLine">Not synced</span>
+      </div>
+      <div class="mast-main">
+        <div>
+          <h1 class="title">The Session Ledger</h1>
+          <p class="subtitle">A running record of every session the Worker has classified.</p>
+        </div>
+        <div class="mast-actions noprint">
+          <div class="select-wrap">
+            <select id="fileFilterSelect" aria-label="Select log file scope">
+              <option value="ALL">All files</option>
+            </select>
+          </div>
+          <div id="connectionBadge" class="status" data-state="disconnected">
+            <i id="connectionDot"></i><span id="connectionLabel">Not Connected</span>
+          </div>
+          <button id="refreshBtn" type="button" class="btn" title="Sync now">Sync</button>
+          <button id="openConfigBtn" type="button" class="btn btn-solid">Connect to Supabase</button>
+        </div>
+      </div>
+    </div>
+    <div class="wrap">
+      <nav class="tabs noprint" role="tablist" aria-label="Sections">
+        <button type="button" class="tab" role="tab" data-tab="today" aria-selected="true">I. Today</button>
+        <button type="button" class="tab" role="tab" data-tab="method" aria-selected="false">II. Method</button>
+        <button type="button" class="tab" role="tab" data-tab="audit" aria-selected="false">III. Audit</button>
+      </nav>
+    </div>
+  </header>
+
+  <section id="configDrawer" class="drawer noprint">
+    <div class="wrap">
+      <div class="drawer-inner">
+        <div>
+          <h2>Connect to Supabase</h2>
+          <p class="fine">Reads every row of <code>detected_threats</code> (newest first), then follows Realtime inserts with a 15-second sync as a fallback.</p>
+          <label for="supabaseUrlInput">Project URL</label>
+          <input id="supabaseUrlInput" type="url" placeholder="https://your-project-ref.supabase.co" />
+          <label for="supabaseKeyInput">Anon public key</label>
+          <input id="supabaseKeyInput" type="password" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." />
+          <div class="row">
+            <button id="saveConnectBtn" type="button" class="btn btn-solid">Connect live</button>
+            <button id="disconnectBtn" type="button" class="btn">Disconnect &amp; clear</button>
+            <button id="copyShareLinkBtn" type="button" class="btn">Copy auto-link URL</button>
+            <button id="closeConfigBtn" type="button" class="btn">Hide</button>
+          </div>
+          <p id="connectionErrorText" class="err hidden"></p>
+        </div>
+        <div>
+          <div class="sqlhead">
+            <span class="fine">RLS &amp; Realtime SQL for detected_threats</span>
+            <button id="copySqlBtn" type="button" class="btn">Copy SQL</button>
+          </div>
+          <pre id="rlsSqlSnippet">alter table public.detected_threats enable row level security;
+
+drop policy if exists "Allow anon read threats" on public.detected_threats;
+create policy "Allow anon read threats"
+  on public.detected_threats for select to anon using (true);
+
+alter publication supabase_realtime add table public.detected_threats;</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="notConnectedBanner" class="wrap noprint">
+    <div class="banner">
+      <span><b>Waiting for a connection.</b> Connect to Supabase to load the record from <code>detected_threats</code>.</span>
+      <button id="bannerConnectBtn" type="button" class="btn btn-solid">Connect to Supabase</button>
+    </div>
+  </div>
+
+  <main class="wrap">
+
+    <!-- =============== I. TODAY =============== -->
+    <section id="view-today" class="view">
+      <div class="lede">
+        <p class="kicker" id="scopeLine">Scope · all files</p>
+        <h2 class="headline">
+          <span class="t-block" id="hlBlocked">—</span> <span id="hlBlockedWord">sessions</span> blocked,<br />
+          <span class="t-review" id="hlReview">—</span> held for review.
+        </h2>
+        <p class="standfirst" id="hlStand">Connect to Supabase to load the record.</p>
+      </div>
+
+      <div class="lanes">
+        <div class="lanebar" id="laneBar" aria-hidden="true"></div>
+        <div class="lane-cols">
+          <div class="lane">
+            <span class="stamp s-allow">Allow</span>
+            <div class="lane-num" id="laneAllow">—</div>
+            <div class="lane-pct" id="laneAllowPct"></div>
+            <p class="lane-note">No rule fired. The session passes without action.</p>
+          </div>
+          <div class="lane">
+            <span class="stamp s-review">Review</span>
+            <div class="lane-num t-review" id="laneReview">—</div>
+            <div class="lane-pct" id="laneReviewPct"></div>
+            <p class="lane-note">A very long session. Roughly 3 in 10 of these are attacks, so a person decides.</p>
+          </div>
+          <div class="lane">
+            <span class="stamp s-block">Block</span>
+            <div class="lane-num t-block" id="laneBlock">—</div>
+            <div class="lane-pct" id="laneBlockPct"></div>
+            <p class="lane-note">A hard rule matched. On the dataset, every one of these was an attack.</p>
+          </div>
+        </div>
+        <p class="fine" id="laneSource" style="margin-top:12px"></p>
+      </div>
+
+      <div class="two-col">
+        <div>
+          <div class="section-head"><h3>Rule ledger</h3><span class="fine" id="ruleBadge"></span></div>
+          <table class="ledger" id="ruleTable"></table>
+        </div>
+        <div>
+          <div class="section-head"><h3>Scan by scan</h3><span class="fine" id="scanBadge"></span></div>
+          <div class="chart" id="scanChart"></div>
+          <div class="key">
+            <span><i style="background:var(--block)"></i>Block</span>
+            <span><i style="background:repeating-linear-gradient(135deg,var(--review) 0 3px,#E0B04E 3px 5px)"></i>Review</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-head"><h3>The record</h3><span class="fine" id="tableCountBadge">Showing 0 of 0</span></div>
+      <div class="filters noprint">
+        <input id="searchInput" type="text" placeholder="Search IP, SID_00061, evidence…" aria-label="Search" />
+        <select id="tierFilter" aria-label="Filter by tier">
+          <option value="ALL">All tiers</option>
+          <option value="BLOCK">Block</option>
+          <option value="REVIEW">Review</option>
+          <option value="AGGREGATE">Per-IP</option>
+        </select>
+        <select id="ruleFilter" aria-label="Filter by rule" style="max-width:260px">
+          <option value="ALL">All rules</option>
+        </select>
+        <button id="exportCsvBtn" type="button" class="btn">Export CSV</button>
+      </div>
+      <div class="table-wrap">
+        <table class="feed">
+          <thead>
+            <tr>
+              <th>Detected</th><th>File</th><th>Source IP</th><th>Rule</th><th>Tier</th><th>Risk</th><th>Evidence</th>
+            </tr>
+          </thead>
+          <tbody id="threatsTableBody"></tbody>
+        </table>
+      </div>
+      <div class="pager noprint">
+        <span id="paginationInfo" class="fine">Page 1 of 1</span>
+        <span>
+          <button id="prevPageBtn" type="button" class="btn">Previous</button>
+          <button id="nextPageBtn" type="button" class="btn">Next</button>
+        </span>
+      </div>
+    </section>
+
+    <!-- =============== II. METHOD =============== -->
+    <section id="view-method" class="view hidden">
+      <div class="lede">
+        <p class="kicker">Method · from 9,537 labelled sessions</p>
+        <h2 class="headline-sm">Four thresholds do the work. Everything else is close to noise.</h2>
+        <p class="standfirst">These figures were measured once on the intrusion dataset (probably synthetic) and do not change with the live feed. Treat the thresholds as starting values to re-tune on real traffic.</p>
+      </div>
+
+      <div class="section-head"><h3>The rules</h3><span class="fine">Hard rules: any one is enough to block</span></div>
+      <table class="ledger" id="methodRules"></table>
+      <p class="marginnote" id="methodRulesNote"></p>
+
+      <div class="section-head"><h3>Where the cliffs are</h3><span class="fine">Share of sessions labelled attack</span></div>
+      <div class="cliffs" id="cliffs"></div>
+
+      <div class="section-head"><h3>How much each column matters</h3><span class="fine">Drop in AUC when the column is shuffled</span></div>
+      <div id="signalBars" style="margin-top:10px"></div>
+      <p class="marginnote">Protocol, encryption, packet size and the unusual-time flag each move the attack rate by less than five points either way, so the Worker ignores them. The columns are also unrelated to one another (every pair has a correlation below 0.03), which is why one threshold per column is enough.</p>
+    </section>
+
+    <!-- =============== III. AUDIT =============== -->
+    <section id="view-audit" class="view hidden">
+      <div class="lede">
+        <p class="kicker" id="evalSourceBadge">No ground-truth CSV loaded</p>
+        <h2 class="headline-sm">How often is the Worker right?</h2>
+        <p class="standfirst">Load <code>cybersecurity_intrusion_data.csv</code> (or any CSV with <code>session_id</code> and <code>attack_detected</code>) to compare the record against the true labels.</p>
+      </div>
+
+      <div class="audit-controls noprint">
+        <label class="btn btn-solid" style="cursor:pointer">Load ground-truth CSV
+          <input id="gtCsvInput" type="file" accept=".csv" hidden />
+        </label>
+        <button id="resetEvalBtn" type="button" class="btn">Clear</button>
+        <label class="check"><input type="checkbox" id="includeReview" /> Count REVIEW as attack</label>
+        <span class="fine" id="auditMode">Counting BLOCK only</span>
+      </div>
+
+      <div class="metrics">
+        <div class="metric"><div class="k">Precision</div><div class="n" id="metricPrecision">—</div><div class="f" id="metricPrecisionFormula">TP / (TP + FP)</div></div>
+        <div class="metric"><div class="k">Recall</div><div class="n" id="metricRecall">—</div><div class="f" id="metricRecallFormula">TP / (TP + FN)</div></div>
+        <div class="metric"><div class="k">F1</div><div class="n" id="metricF1">—</div><div class="f" id="metricF1Formula">Harmonic mean</div></div>
+        <div class="metric"><div class="k">Accuracy</div><div class="n" id="metricAccuracy">—</div><div class="f" id="metricAccuracyFormula">(TP + TN) / N</div></div>
+      </div>
+
+      <div class="audit-grid">
+        <div>
+          <div class="section-head"><h3>Confusion matrix</h3><span class="fine" id="cmTotalLabel">N = 0 sessions</span></div>
+          <table class="cm" style="margin-top:14px">
+            <thead><tr><th></th><th>Flagged</th><th>Not flagged</th></tr></thead>
+            <tbody>
+              <tr><th>Actually attack</th>
+                <td class="good"><div class="n" id="cmTP">0</div><div class="l">True positive · caught</div></td>
+                <td class="bad"><div class="n" id="cmFN">0</div><div class="l">False negative · missed</div></td></tr>
+              <tr><th>Actually normal</th>
+                <td class="bad"><div class="n" id="cmFP">0</div><div class="l">False positive · wrongly flagged</div></td>
+                <td class="good"><div class="n" id="cmTN">0</div><div class="l">True negative · cleared</div></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <div class="section-head"><h3>Where the attacks went</h3><span class="fine" id="wfTotal"></span></div>
+          <div class="wf" id="wfBar"></div>
+          <div class="wf-labels"><span id="wfCaught">Caught —</span><span id="wfMissed">Missed —</span></div>
+        </div>
+      </div>
+
+      <p class="marginnote">On the intrusion dataset the hard rules catch 3,236 of 4,264 attacks with no false alarms. The other 1,028 are not separated from normal traffic by any column we have, so roughly 89% accuracy is the ceiling we measured there. Results far below that point to a problem in the Worker or the data.</p>
+    </section>
+
+  </main>
+
+  <script>
+    const STORAGE_KEY_URL = "soc_supabase_url";
+    const STORAGE_KEY_ANON = "soc_supabase_anon_key";
+
+    const state = {
+      mode: "disconnected",
+      supabase: null,
+      realtimeChannel: null,
+      pollTimer: null,
+      threats: [],
+      selectedFile: "ALL",
+      searchQuery: "",
+      selectedTier: "ALL",
+      selectedRule: "ALL",
+      currentPage: 1,
+      pageSize: 25,
+      customEval: null,
+      includeReview: false,
+      lastSync: null,
+      view: "today",
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const fmt = (n) => Number(n).toLocaleString();
+    const pct = (x, d = 1) => `${(x * 100).toFixed(d)}%`;
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function showToast(message, type = "info") {
+      const container = $("toastContainer");
+      const toast = document.createElement("div");
+      toast.className = `toast ${type === "error" ? "error" : ""}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    /* =====================================================================
+       DATA LAYER — unchanged from the previous dashboard.
+       (Two lines added in fetchLatestFromSupabase to stamp the last sync.)
+       ===================================================================== */
+
+    // Browser storage can be blocked (private windows, sandboxed frames), so
+    // every access is guarded. Credentials then simply are not remembered.
+    const lsGet = (k) => { try { return localStorage.getItem(k) || ""; } catch (_) { return ""; } };
+    const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ignore */ } };
+    const lsDel = (k) => { try { localStorage.removeItem(k); } catch (_) { /* ignore */ } };
+
+    function resolveSupabaseCredentials() {
+      const params = new URLSearchParams(window.location.search);
+      const queryUrl = params.get("supabaseUrl") || params.get("url");
+      const queryKey = params.get("supabaseKey") || params.get("key") || params.get("anonKey");
+
+      if (queryUrl && queryKey) {
+        lsSet(STORAGE_KEY_URL, queryUrl.trim());
+        lsSet(STORAGE_KEY_ANON, queryKey.trim());
+        try {
+          window.history.replaceState({}, document.title, window.location.origin + window.location.pathname);
+        } catch (_) { /* ignore */ }
+        return { url: queryUrl.trim().replace(/\/+$/, ""), anonKey: queryKey.trim() };
+      }
+
+      return {
+        url: lsGet(STORAGE_KEY_URL).trim().replace(/\/+$/, ""),
+        anonKey: lsGet(STORAGE_KEY_ANON).trim(),
+      };
+    }
+
+    function updateConnectionBadge(status, detailText = "") {
+      state.mode = status;
+      const badge = $("connectionBadge");
+      const label = $("connectionLabel");
+      const errBox = $("connectionErrorText");
+      const banner = $("notConnectedBanner");
+      badge.dataset.state = status;
+
+      if (status === "live") {
+        label.textContent = "Supabase Live (Realtime)";
+        errBox.classList.add("hidden");
+        banner.classList.add("hidden");
+      } else if (status === "polling") {
+        label.textContent = "Supabase Live (15s Sync)";
+        errBox.classList.add("hidden");
+        banner.classList.add("hidden");
+      } else if (status === "error") {
+        label.textContent = "Connection Error";
+        banner.classList.add("hidden");
+        if (detailText) {
+          errBox.textContent = detailText;
+          errBox.classList.remove("hidden");
+        }
+      } else {
+        label.textContent = "Not Connected";
+        errBox.classList.add("hidden");
+        banner.classList.remove("hidden");
+      }
+    }
+
+    // Fetch all rows across pages of 1,000 to bypass Supabase's 1,000-row per-request cap
+    async function fetchLatestFromSupabase(silent = false) {
+      if (!state.supabase) return;
+
+      const batchSize = 1000;
+      const maxRows = 100000;
+      let from = 0;
+      const allRows = [];
+
+      while (from < maxRows) {
+        const to = from + batchSize - 1;
+        const { data, error } = await state.supabase
+          .from("detected_threats")
+          .select("id,file_name,source_ip,threat_type,severity,risk_score,raw_evidence,detected_at")
+          .order("detected_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to);
+
+        if (error) {
+          throw new Error(`detected_threats query failed: ${error.message}`);
+        }
+
+        const chunk = data || [];
+        allRows.push(...chunk);
+
+        if (chunk.length < batchSize) {
+          break;
+        }
+        from += batchSize;
+      }
+
+      const prevCount = state.threats.length;
+      state.threats = allRows;
+      state.lastSync = Date.now(); // added: feeds the "Last sync" line
+      updateSyncLine(); // added
+      if (!silent || state.threats.length !== prevCount) {
+        refreshAllViews();
+      }
+    }
+
+    function startPollingFallback() {
+      stopPollingFallback();
+      state.pollTimer = setInterval(async () => {
+        try {
+          await fetchLatestFromSupabase(true);
+        } catch (err) {
+          console.warn("Sync warning:", err.message);
+        }
+      }, 15000);
+    }
+
+    function stopPollingFallback() {
+      if (state.pollTimer) {
+        clearInterval(state.pollTimer);
+        state.pollTimer = null;
+      }
+    }
+
+    async function connectAndFetchSupabase(url, anonKey) {
+      if (!url || !anonKey) {
+        resetToDisconnected();
+        return;
+      }
+      try {
+        if (!window.supabase || !window.supabase.createClient) {
+          throw new Error("Supabase JS SDK failed to load.");
+        }
+        if (state.realtimeChannel && state.supabase) {
+          await state.supabase.removeChannel(state.realtimeChannel);
+          state.realtimeChannel = null;
+        }
+        stopPollingFallback();
+
+        state.supabase = window.supabase.createClient(url, anonKey);
+        await fetchLatestFromSupabase(false);
+
+        updateConnectionBadge("polling");
+        subscribeToRealtime();
+        startPollingFallback();
+        $("configDrawer").classList.add("hidden");
+        showToast(`Connected (${state.threats.length.toLocaleString()} threat rows loaded)`, "success");
+      } catch (err) {
+        state.threats = [];
+        $("configDrawer").classList.remove("hidden");
+        updateConnectionBadge("error", `${err.message} — Check Project URL, anon key, and RLS SELECT policy.`);
+        refreshAllViews();
+        showToast("Supabase connection failed", "error");
+      }
+    }
+
+    function subscribeToRealtime() {
+      if (!state.supabase) return;
+      state.realtimeChannel = state.supabase
+        .channel("soc-live-feed-" + Date.now())
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "detected_threats" },
+          (payload) => {
+            if (payload.new && !state.threats.some((t) => String(t.id) === String(payload.new.id))) {
+              state.threats.unshift(payload.new);
+              refreshAllViews();
+            }
+          }
+        )
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") updateConnectionBadge("live");
+          else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") updateConnectionBadge("polling");
+        });
+    }
+
+    function resetToDisconnected() {
+      stopPollingFallback();
+      state.supabase = null;
+      state.threats = [];
+      state.customEval = null;
+      updateConnectionBadge("disconnected");
+      $("configDrawer").classList.remove("hidden");
+      refreshAllViews();
+    }
+
+    /* =====================================================================
+       STATE AFTER THE DATA ARRIVES — classification, derivation, rendering
+       ===================================================================== */
+
+    function updateSyncLine() {
+      $("syncLine").textContent = state.lastSync && state.mode !== "disconnected"
+        ? `Last sync ${new Date(state.lastSync).toLocaleTimeString([], { hour12: false })}`
+        : "Not synced";
+    }
+
+    // Tier of one alert row. H* = hard block rules, V* = review rule,
+    // R01-R04 = log-text signatures (urgent), R12* = per-IP aggregates.
+    // Rows written by the older v1 Worker (R05-R11) fall back to severity.
+    function tierOf(t) {
+      const type = String(t.threat_type || "");
+      if (/^H\d/.test(type)) return "BLOCK";
+      if (/^V\d/.test(type)) return "REVIEW";
+      if (/^R12/.test(type)) return "AGGREGATE";
+      if (/^R0[1-4]/.test(type)) return "BLOCK";
+      const sev = String(t.severity || "").toUpperCase();
+      return sev === "CRITICAL" || sev === "HIGH" ? "BLOCK" : "REVIEW";
+    }
+
+    function sessionIdOf(t) {
+      const ev = String(t.raw_evidence || "");
+      const m = ev.match(/^\[([^\]]+)\]/) || ev.match(/\b(SID_\d+)\b/i);
+      return m ? m[1].toUpperCase() : null;
+    }
+
+    function inferFileLines(fileName) {
+      const m = String(fileName || "").match(/(\d+)/);
+      return m ? Number(m[1]) : 0;
+    }
+
+    function getFilteredByFile() {
+      if (state.selectedFile === "ALL") return state.threats;
+      return state.threats.filter((t) => t.file_name === state.selectedFile);
+    }
+
+    // One pass over the rows -> everything the views need.
+    function derive(threats) {
+      const sessions = new Map(); // "file|sid" -> {tier, file, at}
+      const bySid = new Map(); // SID -> best tier (for the audit)
+      const ruleHits = new Map(); // threat_type -> {hits, tier}
+      const files = new Set();
+      let aggregateRows = 0;
+
+      for (const t of threats) {
+        const tier = tierOf(t);
+        const type = t.threat_type || "Unknown";
+        const file = t.file_name || "unknown";
+        files.add(file);
+
+        const rh = ruleHits.get(type) || { hits: 0, tier };
+        rh.hits += 1;
+        ruleHits.set(type, rh);
+
+        if (tier === "AGGREGATE") { aggregateRows += 1; continue; }
+
+        const sid = sessionIdOf(t);
+        const key = `${file}|${sid || "ROW:" + (t.id ?? Math.random())}`;
+        const at = t.detected_at ? Date.parse(t.detected_at) : NaN;
+        const s = sessions.get(key);
+        if (!s) {
+          sessions.set(key, { tier, file, at });
+        } else {
+          if (tier === "BLOCK") s.tier = "BLOCK";
+          if (Number.isFinite(at) && (!Number.isFinite(s.at) || at < s.at)) s.at = at;
+        }
+        if (sid) {
+          const prev = bySid.get(sid);
+          if (!prev || (tier === "BLOCK" && prev !== "BLOCK")) bySid.set(sid, tier);
+        }
+      }
+
+      let blocked = 0, review = 0;
+      const scanMap = new Map();
+      sessions.forEach((s) => {
+        if (s.tier === "BLOCK") blocked += 1; else review += 1;
+        const sc = scanMap.get(s.file) || { file: s.file, at: Infinity, block: 0, review: 0 };
+        if (s.tier === "BLOCK") sc.block += 1; else sc.review += 1;
+        if (Number.isFinite(s.at) && s.at < sc.at) sc.at = s.at;
+        scanMap.set(s.file, sc);
+      });
+      const scans = Array.from(scanMap.values())
+        .sort((a, b) => (a.at === Infinity ? 1 : a.at) - (b.at === Infinity ? 1 : b.at))
+        .slice(-24);
+
+      // Total sessions scanned: exact from the ground-truth CSV, else a guess from file names.
+      let scanned = null, scannedSrc = "";
+      if (state.customEval) {
+        scanned = state.customEval.total; scannedSrc = "ground-truth CSV";
+      } else {
+        const est = Array.from(files).reduce((sum, f) => sum + inferFileLines(f), 0);
+        if (est > 0) { scanned = est; scannedSrc = "estimated from file names"; }
+      }
+      if (scanned !== null && scanned < blocked + review) { scanned = null; scannedSrc = ""; }
+
+      return { sessions, bySid, ruleHits, files, aggregateRows, blocked, review, scans, scanned, scannedSrc, rows: threats.length };
+    }
+
+    function stampHtml(tier) {
+      const label = { BLOCK: "Block", REVIEW: "Review", AGGREGATE: "Per-IP" }[tier] || tier;
+      return `<span class="stamp s-${tier.toLowerCase()}">${label}</span>`;
+    }
+
+    /* ---------- chart helpers (hand-built SVG) ---------- */
+
+    function niceMax(v) {
+      if (v <= 5) return 5;
+      const p = Math.pow(10, Math.floor(Math.log10(v)));
+      for (const m of [1, 2, 5, 10]) if (m * p >= v) return m * p;
+      return v;
+    }
+
+    function cliffChart(o) {
+      const W = 520, H = 214, m = { l: 36, r: 6, t: 36, b: 34 };
+      const iw = W - m.l - m.r, ih = H - m.t - m.b;
+      const n = o.bins.length, bw = iw / n;
+      let s = `<svg class="cliff" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(o.title)}: attack rate by value">`;
+      [0, 50, 100].forEach((v) => {
+        const y = m.t + ih * (1 - v / 100);
+        s += `<line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}"/>`;
+        s += `<text class="axis" x="${m.l - 6}" y="${y + 3.5}" text-anchor="end">${v}%</text>`;
+      });
+      o.bins.forEach((b, i) => {
+        const [label, count, rate] = b;
+        const h = Math.max(1, ih * rate / 100);
+        const x = m.l + i * bw + bw * 0.14, w = bw * 0.72, y = m.t + ih - h;
+        const flagged = o.from >= 0 && i >= o.from;
+        s += `<rect class="bar ${flagged ? o.cls : "base"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"><title>${escapeHtml(label)}: ${rate}% attacks (n = ${fmt(count)})</title></rect>`;
+        if (bw > 26) s += `<text class="val" x="${(x + w / 2).toFixed(1)}" y="${(y - 4).toFixed(1)}" text-anchor="middle">${Math.round(rate)}</text>`;
+        s += `<text class="axis" x="${(x + w / 2).toFixed(1)}" y="${H - m.b + 15}" text-anchor="middle">${escapeHtml(label)}</text>`;
+      });
+      if (o.from > 0) {
+        const x = m.l + o.from * bw;
+        s += `<line class="thr" x1="${x}" x2="${x}" y1="${m.t - 24}" y2="${m.t + ih}"/>`;
+        s += `<text class="thrlabel" x="${x + 5}" y="${m.t - 16}">${escapeHtml(o.flagLabel)}</text>`;
+      }
+      return s + "</svg>";
+    }
+
+    function scanChartSvg(scans) {
+      const W = 520, H = 230, m = { l: 36, r: 6, t: 20, b: 46 };
+      const iw = W - m.l - m.r, ih = H - m.t - m.b;
+      const max = niceMax(Math.max(1, ...scans.map((s) => s.block + s.review)));
+      const n = scans.length, bw = iw / Math.max(n, 1);
+      const sameDay = new Set(scans.map((s) => Number.isFinite(s.at) ? new Date(s.at).toDateString() : "")).size <= 1;
+      let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Flagged sessions per scan">`;
+      [0, max / 2, max].forEach((v) => {
+        const y = m.t + ih * (1 - v / max);
+        s += `<line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}"/>`;
+        s += `<text class="axis" x="${m.l - 6}" y="${y + 3.5}" text-anchor="end">${fmt(Math.round(v))}</text>`;
+      });
+      const every = n > 12 ? 3 : n > 6 ? 2 : 1;
+      scans.forEach((sc, i) => {
+        const bwUse = Math.min(bw * 0.7, 70);
+        const x = m.l + i * bw + (bw - bwUse) / 2;
+        const hb = ih * sc.block / max, hr = ih * sc.review / max;
+        const yb = m.t + ih - hb, yr = yb - hr;
+        const tip = `${sc.file}: ${fmt(sc.block)} blocked, ${fmt(sc.review)} for review`;
+        s += `<rect class="bar block" x="${x.toFixed(1)}" y="${yb.toFixed(1)}" width="${bwUse.toFixed(1)}" height="${hb.toFixed(1)}"><title>${escapeHtml(tip)}</title></rect>`;
+        if (sc.review > 0) s += `<rect class="bar review" x="${x.toFixed(1)}" y="${yr.toFixed(1)}" width="${bwUse.toFixed(1)}" height="${hr.toFixed(1)}"><title>${escapeHtml(tip)}</title></rect>`;
+        s += `<text class="val" x="${(x + bwUse / 2).toFixed(1)}" y="${(yr - 4).toFixed(1)}" text-anchor="middle">${fmt(sc.block + sc.review)}</text>`;
+        if (i % every === 0) {
+          const d = Number.isFinite(sc.at) ? new Date(sc.at) : null;
+          const t1 = d ? (sameDay ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : d.toLocaleDateString([], { month: "short", day: "2-digit" })) : "—";
+          s += `<text class="axis" x="${(x + bwUse / 2).toFixed(1)}" y="${H - m.b + 15}" text-anchor="middle">${escapeHtml(t1)}</text>`;
+          if (n <= 6) {
+            const fn = sc.file.length > 16 ? sc.file.slice(0, 15) + "…" : sc.file;
+            s += `<text class="axis" x="${(x + bwUse / 2).toFixed(1)}" y="${H - m.b + 29}" text-anchor="middle">${escapeHtml(fn)}</text>`;
+          }
+        }
+      });
+      return s + "</svg>";
+    }
+
+    /* ---------- I. Today ---------- */
+
+    function populateDropdownFilters() {
+      const fileSelect = $("fileFilterSelect");
+      const ruleSelect = $("ruleFilter");
+
+      const fileSet = new Set();
+      state.threats.forEach((t) => t.file_name && fileSet.add(t.file_name));
+      const prevFile = state.selectedFile;
+      fileSelect.innerHTML = `<option value="ALL">All files (${fileSet.size})</option>`;
+      Array.from(fileSet).forEach((fname) => {
+        const opt = document.createElement("option");
+        opt.value = fname;
+        opt.textContent = fname;
+        fileSelect.appendChild(opt);
+      });
+      fileSelect.value = (prevFile === "ALL" || fileSet.has(prevFile)) ? prevFile : "ALL";
+      state.selectedFile = fileSelect.value;
+
+      const ruleSet = new Set();
+      state.threats.forEach((t) => t.threat_type && ruleSet.add(t.threat_type));
+      const prevRule = state.selectedRule;
+      ruleSelect.innerHTML = `<option value="ALL">All rules (${ruleSet.size})</option>`;
+      Array.from(ruleSet).sort().forEach((rule) => {
+        const opt = document.createElement("option");
+        opt.value = rule;
+        opt.textContent = rule;
+        ruleSelect.appendChild(opt);
+      });
+      ruleSelect.value = (prevRule === "ALL" || ruleSet.has(prevRule)) ? prevRule : "ALL";
+      state.selectedRule = ruleSelect.value;
+    }
+
+    function renderToday(D) {
+      const disc = state.mode === "disconnected";
+      const dash = "—";
+      $("hlBlocked").textContent = disc ? dash : fmt(D.blocked);
+      $("hlReview").textContent = disc ? dash : fmt(D.review);
+      $("hlBlockedWord").textContent = D.blocked === 1 ? "session" : "sessions";
+
+      const scope = state.selectedFile === "ALL" ? "all files" : state.selectedFile;
+      $("scopeLine").textContent = `Scope · ${scope} · ${D.files.size} file${D.files.size === 1 ? "" : "s"}`;
+
+      let stand;
+      if (disc) stand = "Connect to Supabase to load the record.";
+      else if (D.rows === 0) stand = "No alerts recorded yet. Upload a log file to the incoming-logs bucket and it will appear here.";
+      else if (D.scanned !== null) {
+        stand = `${pct(D.blocked / D.scanned)} of ${fmt(D.scanned)} sessions scanned were blocked and ${pct(D.review / D.scanned)} were sent to review.`;
+      } else {
+        stand = `${fmt(D.rows)} alert rows across ${D.files.size} file${D.files.size === 1 ? "" : "s"}. The Worker does not store allowed sessions, so shares need a total: load the ground-truth CSV under Audit.`;
+      }
+      if (!disc && D.aggregateRows > 0) stand += ` ${fmt(D.aggregateRows)} per-IP campaign alert${D.aggregateRows === 1 ? "" : "s"} are listed separately.`;
+      $("hlStand").textContent = stand;
+
+      // Checkpoint lanes
+      const flagged = D.blocked + D.review;
+      const allow = D.scanned !== null ? Math.max(0, D.scanned - flagged) : null;
+      const base = D.scanned !== null ? D.scanned : flagged;
+      const share = (n) => (base > 0 ? (n / base) * 100 : 0);
+      let bar = "";
+      if (!disc && base > 0) {
+        if (allow !== null) bar += `<div class="seg-allow" style="width:${share(allow)}%"></div>`;
+        bar += `<div class="seg-review" style="width:${share(D.review)}%"></div>`;
+        bar += `<div class="seg-block" style="width:${share(D.blocked)}%"></div>`;
+      } else {
+        bar = `<div class="seg-unknown" style="width:100%"></div>`;
+      }
+      $("laneBar").innerHTML = bar;
+      $("laneAllow").textContent = disc || allow === null ? dash : fmt(allow);
+      $("laneReview").textContent = disc ? dash : fmt(D.review);
+      $("laneBlock").textContent = disc ? dash : fmt(D.blocked);
+      $("laneAllowPct").textContent = !disc && allow !== null && base > 0 ? `${share(allow).toFixed(1)}% of scanned` : "";
+      $("laneReviewPct").textContent = !disc && base > 0 ? `${share(D.review).toFixed(1)}% of ${allow !== null ? "scanned" : "flagged"}` : "";
+      $("laneBlockPct").textContent = !disc && base > 0 ? `${share(D.blocked).toFixed(1)}% of ${allow !== null ? "scanned" : "flagged"}` : "";
+      $("laneSource").textContent = disc ? "" : (D.scanned !== null
+        ? `Sessions scanned: ${fmt(D.scanned)} (${D.scannedSrc}). Allow = scanned minus flagged.`
+        : "Allowed sessions are not stored, so the Allow lane is unknown until a total is available.");
+
+      // Rule ledger
+      const rules = Array.from(D.ruleHits.entries()).sort((a, b) => b[1].hits - a[1].hits);
+      const max = rules.length ? rules[0][1].hits : 1;
+      $("ruleBadge").textContent = `${rules.length} rule${rules.length === 1 ? "" : "s"} fired`;
+      $("ruleTable").innerHTML = rules.length
+        ? `<thead><tr><th>Rule</th><th>Tier</th><th class="r">Hits</th><th></th></tr></thead><tbody>` +
+          rules.map(([type, r]) => `<tr>
+            <td class="rname">${escapeHtml(type)}</td>
+            <td>${stampHtml(r.tier)}</td>
+            <td class="r mono">${fmt(r.hits)}</td>
+            <td class="barcell"><span class="ibar b-${r.tier}" style="width:${Math.max(2, (r.hits / max) * 100)}%"></span></td>
+          </tr>`).join("") + `</tbody>`
+        : `<tbody><tr><td class="empty">${disc ? "Nothing loaded yet." : "No rules have fired."}</td></tr></tbody>`;
+
+      // Scan by scan
+      $("scanBadge").textContent = D.scans.length ? `${D.scans.length} scan${D.scans.length === 1 ? "" : "s"}` : "";
+      $("scanChart").innerHTML = D.scans.length
+        ? scanChartSvg(D.scans)
+        : `<p class="fine" style="padding:28px 0">${disc ? "Nothing loaded yet." : "No flagged sessions to chart."}</p>`;
+    }
+
+    /* ---------- the record (table) ---------- */
+
+    function getFilteredTableRows() {
+      const q = state.searchQuery.trim().toLowerCase();
+      return getFilteredByFile().filter((t) => {
+        const tier = tierOf(t);
+        if (state.selectedTier !== "ALL" && tier !== state.selectedTier) return false;
+        if (state.selectedRule !== "ALL" && t.threat_type !== state.selectedRule) return false;
+        if (q) {
+          const hay = `${t.file_name || ""} ${t.source_ip || ""} ${t.threat_type || ""} ${t.raw_evidence || ""} ${tier}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderThreatTable() {
+      const rows = getFilteredTableRows();
+      const totalPages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+      if (state.currentPage > totalPages) state.currentPage = totalPages;
+
+      const startIdx = (state.currentPage - 1) * state.pageSize;
+      const pageRows = rows.slice(startIdx, startIdx + state.pageSize);
+
+      $("tableCountBadge").textContent = `Showing ${pageRows.length} of ${rows.length.toLocaleString()}`;
+      $("paginationInfo").textContent = `Page ${state.currentPage} of ${totalPages}`;
+      $("prevPageBtn").disabled = state.currentPage <= 1;
+      $("nextPageBtn").disabled = state.currentPage >= totalPages;
+
+      const tbody = $("threatsTableBody");
+      if (pageRows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty">${
+          state.mode === "disconnected" ? "Connect to Supabase to load the record." : "No matching rows."
+        }</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = pageRows.map((t) => {
+        const tier = tierOf(t);
+        const ts = t.detected_at
+          ? new Date(t.detected_at).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+          : "—";
+        const score = Math.min(100, Math.max(0, Number(t.risk_score) || 0));
+        return `<tr>
+          <td>${escapeHtml(ts)}</td>
+          <td>${escapeHtml(t.file_name)}</td>
+          <td class="ip">${escapeHtml(t.source_ip)}</td>
+          <td>${escapeHtml(t.threat_type)}</td>
+          <td>${stampHtml(tier)}</td>
+          <td><div class="riskcell"><span class="ibar b-${tier}" style="width:${Math.max(3, score * 0.54)}px"></span>${score}</div></td>
+          <td class="evi" title="${escapeHtml(t.raw_evidence)}">${escapeHtml(t.raw_evidence)}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    function exportFilteredCsv() {
+      const rows = getFilteredTableRows();
+      if (!rows.length) {
+        showToast("No rows to export", "error");
+        return;
+      }
+      const headers = ["id", "file_name", "source_ip", "threat_type", "tier", "severity", "risk_score", "raw_evidence", "detected_at"];
+      const csv = [headers.join(","), ...rows.map((r) => headers.map((h) => {
+        const v = h === "tier" ? tierOf(r) : r[h];
+        return `"${String(v ?? "").replace(/"/g, '""')}"`;
+      }).join(","))].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `detected_threats_${state.selectedFile}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${rows.length.toLocaleString()} rows`, "success");
+    }
+
+    /* ---------- II. Method (static, measured once on the dataset) ---------- */
+
+    const METHOD = {
+      failed: [["0", 1578, 34.0], ["1", 3383, 33.7], ["2", 2992, 33.5], ["3", 1261, 100], ["4", 290, 100], ["5", 33, 100]],
+      attempts: [["1", 868, 35.6], ["2", 1363, 36.0], ["3", 1844, 36.2], ["4", 1843, 41.4], ["5", 1614, 38.8], ["6", 964, 37.9], ["7", 567, 100], ["8", 268, 100], ["9", 124, 100], ["10+", 82, 100]],
+      rep: [["0.0", 803, 37.6], ["0.1", 1741, 38.1], ["0.2", 1948, 41.2], ["0.3", 1874, 40.6], ["0.4", 1397, 39.4], ["0.5", 981, 39.9], ["0.6", 522, 100], ["0.7", 209, 100], ["0.8", 61, 100], ["0.9", 1, 100]],
+      dur: [["0-250", 1672, 16.1], ["250-500", 1222, 14.7], ["500-1k", 1606, 14.6], ["1k-1.5k", 896, 17.5], ["1.5k-2k", 442, 18.6], ["2k-3k", 350, 20.3], ["3k-4k", 87, 32.2], ["4k+", 26, 23.1]],
+      signal: [["Failed logins", 0.1957], ["Login attempts", 0.1099], ["IP reputation", 0.0846], ["Unknown browser", 0.0203], ["Packet size", 0.0026], ["Session duration", 0.0020], ["Unusual-time flag", 0.0006], ["Encryption", 0], ["Protocol", 0]],
+      rules: [
+        ["H1", "Failed logins ≥ 3", "BLOCK", 1584, "100%"],
+        ["H2", "Login attempts ≥ 7", "BLOCK", 1041, "100%"],
+        ["H3", "IP reputation score > 0.6", "BLOCK", 793, "100%"],
+        ["H4", "Unknown browser and attempts ≥ 4", "BLOCK", 307, "100%"],
+        ["V1", "Session longer than 3,000 s, no hard rule", "REVIEW", 113, "30%"],
+      ],
+    };
+
+    function renderMethod() {
+      $("methodRules").innerHTML =
+        `<thead><tr><th>Rule</th><th>Condition</th><th>Tier</th><th class="r">Sessions</th><th class="r">Were attacks</th></tr></thead><tbody>` +
+        METHOD.rules.map(([id, cond, tier, n, rate]) => `<tr>
+          <td class="mono">${id}</td><td class="rname">${escapeHtml(cond)}</td><td>${stampHtml(tier)}</td>
+          <td class="r mono">${fmt(n)}</td><td class="r mono">${rate}</td></tr>`).join("") + `</tbody>`;
+      $("methodRulesNote").textContent =
+        "The four hard rules overlap: 3,725 rule hits add up to 3,236 distinct sessions. The remaining 6,301 sessions are 16.3% attacks, and no column separates those from normal traffic. An Unknown browser alone is suspicious but not decisive: 73% of them are attacks overall, yet below 4 attempts only 31% are.";
+
+      const charts = [
+        { title: "Failed logins", sub: "Flat near 34%, then every session is an attack.", bins: METHOD.failed, from: 3, cls: "block", flagLabel: "BLOCK ≥ 3" },
+        { title: "Login attempts", sub: "Another cliff, at 7 attempts.", bins: METHOD.attempts, from: 6, cls: "block", flagLabel: "BLOCK ≥ 7" },
+        { title: "IP reputation score (bin start)", sub: "Flat near 40% until the score passes 0.6.", bins: METHOD.rep, from: 6, cls: "block", flagLabel: "BLOCK > 0.6" },
+        { title: "Session duration, seconds", sub: "Only sessions no hard rule caught. A soft rise, never past a coin flip.", bins: METHOD.dur, from: 6, cls: "review", flagLabel: "REVIEW > 3,000" },
+      ];
+      $("cliffs").innerHTML = charts.map((c) => `<div><h4>${escapeHtml(c.title)}</h4><p>${escapeHtml(c.sub)}</p>${cliffChart(c)}</div>`).join("");
+
+      const maxSig = Math.max(...METHOD.signal.map((s) => s[1]));
+      $("signalBars").innerHTML = METHOD.signal.map(([name, v]) => `<div class="sigrow">
+        <span>${escapeHtml(name)}</span>
+        <span><span class="ibar" style="width:${v === 0 ? 1 : Math.max(1, (v / maxSig) * 100)}%"></span></span>
+        <span class="v">${v.toFixed(3)}</span></div>`).join("");
+    }
+
+    /* ---------- III. Audit ---------- */
+
+    function handleGroundTruthCsvUpload(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const rows = String(e.target.result || "").split(/\r?\n/).filter((r) => r.trim().length > 0);
+          if (rows.length < 2) throw new Error("CSV file appears empty.");
+          const headers = rows[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
+          const sidIdx = headers.indexOf("session_id");
+          const labelIdx = headers.indexOf("attack_detected");
+          if (labelIdx === -1 || sidIdx === -1) {
+            throw new Error("CSV must include 'session_id' and 'attack_detected'.");
+          }
+          const labels = new Map();
+          for (let i = 1; i < rows.length; i++) {
+            const cols = rows[i].split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+            if (cols.length <= Math.max(sidIdx, labelIdx)) continue;
+            labels.set(cols[sidIdx].toUpperCase(), Number(cols[labelIdx]) === 1 ? 1 : 0);
+          }
+          state.customEval = { label: `${file.name} (${labels.size.toLocaleString()} rows)`, labels, total: labels.size };
+          refreshAllViews();
+          showToast(`Loaded ${labels.size.toLocaleString()} labelled sessions`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function renderAudit(D) {
+      $("auditMode").textContent = state.includeReview ? "Counting BLOCK and REVIEW" : "Counting BLOCK only";
+      const ev = state.customEval;
+      if (!ev) {
+        $("evalSourceBadge").textContent = "No ground-truth CSV loaded";
+        ["metricPrecision", "metricRecall", "metricF1", "metricAccuracy"].forEach((id) => { $(id).textContent = "—"; });
+        ["cmTP", "cmFP", "cmFN", "cmTN"].forEach((id) => { $(id).textContent = "0"; });
+        $("cmTotalLabel").textContent = "N = 0 sessions";
+        $("wfBar").innerHTML = "";
+        $("wfTotal").textContent = "";
+        $("wfCaught").textContent = "Caught —";
+        $("wfMissed").textContent = "Missed —";
+        return;
+      }
+      let tp = 0, fp = 0, fn = 0, tn = 0;
+      ev.labels.forEach((yTrue, sid) => {
+        const t = D.bySid.get(sid);
+        const flagged = t === "BLOCK" || (state.includeReview && t === "REVIEW");
+        if (flagged && yTrue === 1) tp++;
+        else if (flagged && yTrue === 0) fp++;
+        else if (!flagged && yTrue === 1) fn++;
+        else tn++;
+      });
+      const total = tp + fp + fn + tn;
+      const prec = tp + fp > 0 ? tp / (tp + fp) : 0;
+      const rec = tp + fn > 0 ? tp / (tp + fn) : 0;
+      const f1 = prec + rec > 0 ? (2 * prec * rec) / (prec + rec) : 0;
+      const acc = total > 0 ? (tp + tn) / total : 0;
+
+      $("evalSourceBadge").textContent = ev.label;
+      $("metricPrecision").textContent = pct(prec, 2);
+      $("metricPrecisionFormula").textContent = `${fmt(tp)} / (${fmt(tp)} + ${fmt(fp)})`;
+      $("metricRecall").textContent = pct(rec, 2);
+      $("metricRecallFormula").textContent = `${fmt(tp)} / (${fmt(tp)} + ${fmt(fn)})`;
+      $("metricF1").textContent = pct(f1, 2);
+      $("metricAccuracy").textContent = pct(acc, 2);
+      $("metricAccuracyFormula").textContent = `(${fmt(tp)} + ${fmt(tn)}) / ${fmt(total)}`;
+      $("cmTP").textContent = fmt(tp);
+      $("cmFP").textContent = fmt(fp);
+      $("cmFN").textContent = fmt(fn);
+      $("cmTN").textContent = fmt(tn);
+      $("cmTotalLabel").textContent = `N = ${fmt(total)} sessions`;
+
+      const attacks = tp + fn;
+      $("wfTotal").textContent = `${fmt(attacks)} attacks in the file`;
+      $("wfBar").innerHTML = attacks > 0
+        ? `<div class="seg-caught" style="width:${(tp / attacks) * 100}%"></div><div class="seg-missed" style="width:${(fn / attacks) * 100}%"></div>`
+        : "";
+      $("wfCaught").textContent = `Caught ${fmt(tp)}${attacks ? ` (${pct(tp / attacks)})` : ""}`;
+      $("wfMissed").textContent = `Missed ${fmt(fn)}${attacks ? ` (${pct(fn / attacks)})` : ""}`;
+    }
+
+    /* ---------- orchestration ---------- */
+
+    function renderAll() {
+      populateDropdownFilters();
+      const D = derive(getFilteredByFile());
+      updateSyncLine();
+      renderToday(D);
+      renderAudit(D);
+      renderThreatTable();
+    }
+
+    // Debounced so a burst of Realtime inserts redraws once, not once per row.
+    let refreshTimer = null;
+    function refreshAllViews() {
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        renderAll();
+      }, 120);
+    }
+
+    function setView(name) {
+      state.view = name;
+      ["today", "method", "audit"].forEach((v) => $(`view-${v}`).classList.toggle("hidden", v !== name));
+      document.querySelectorAll(".tab").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name ? "true" : "false"));
+      // Remembering the tab in the URL is a convenience only. Sandboxed frames
+      // (such as the Claude preview) forbid it, so failure is silently ignored.
+      try {
+        if (window.location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+      } catch (_) { /* ignore */ }
+    }
+
+    function copyTextToClipboard(text, successMsg) {
+      navigator.clipboard?.writeText(text).then(() => showToast(successMsg, "success")).catch(() => {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast(successMsg, "success");
+      });
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      const drawer = $("configDrawer");
+      const urlInput = $("supabaseUrlInput");
+      const keyInput = $("supabaseKeyInput");
+
+      document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setView(b.dataset.tab)));
+      const hashView = (window.location.hash || "").replace("#", "");
+      if (["today", "method", "audit"].includes(hashView)) setView(hashView);
+      renderMethod();
+
+      $("openConfigBtn").addEventListener("click", () => drawer.classList.toggle("hidden"));
+      $("bannerConnectBtn").addEventListener("click", () => { drawer.classList.remove("hidden"); urlInput.focus(); });
+      $("closeConfigBtn").addEventListener("click", () => drawer.classList.add("hidden"));
+
+      $("saveConnectBtn").addEventListener("click", () => {
+        const url = urlInput.value.trim().replace(/\/+$/, "");
+        const key = keyInput.value.trim();
+        if (!url || !key) {
+          showToast("Enter both Supabase Project URL and Anon Key", "error");
+          return;
+        }
+        lsSet(STORAGE_KEY_URL, url);
+        lsSet(STORAGE_KEY_ANON, key);
+        connectAndFetchSupabase(url, key);
+      });
+
+      $("disconnectBtn").addEventListener("click", async () => {
+        lsDel(STORAGE_KEY_URL);
+        lsDel(STORAGE_KEY_ANON);
+        urlInput.value = "";
+        keyInput.value = "";
+        if (state.realtimeChannel && state.supabase) {
+          await state.supabase.removeChannel(state.realtimeChannel);
+          state.realtimeChannel = null;
+        }
+        resetToDisconnected();
+        showToast("Disconnected", "info");
+      });
+
+      $("copyShareLinkBtn").addEventListener("click", () => {
+        const url = urlInput.value.trim();
+        const key = keyInput.value.trim();
+        if (!url || !key) {
+          showToast("Enter URL and Anon Key first", "error");
+          return;
+        }
+        const shareUrl = `${window.location.origin + window.location.pathname}?supabaseUrl=${encodeURIComponent(url)}&supabaseKey=${encodeURIComponent(key)}`;
+        copyTextToClipboard(shareUrl, "Copied auto-link URL");
+      });
+
+      $("copySqlBtn").addEventListener("click", () => {
+        copyTextToClipboard($("rlsSqlSnippet").textContent, "Copied SQL");
+      });
+
+      $("refreshBtn").addEventListener("click", async () => {
+        if (!state.supabase) {
+          drawer.classList.remove("hidden");
+          showToast("Connect to Supabase first", "info");
+          return;
+        }
+        try {
+          await fetchLatestFromSupabase(false);
+          showToast(`Synced ${state.threats.length.toLocaleString()} rows`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
+      $("fileFilterSelect").addEventListener("change", (e) => { state.selectedFile = e.target.value; state.currentPage = 1; refreshAllViews(); });
+      $("searchInput").addEventListener("input", (e) => { state.searchQuery = e.target.value; state.currentPage = 1; renderThreatTable(); });
+      $("tierFilter").addEventListener("change", (e) => { state.selectedTier = e.target.value; state.currentPage = 1; renderThreatTable(); });
+      $("ruleFilter").addEventListener("change", (e) => { state.selectedRule = e.target.value; state.currentPage = 1; renderThreatTable(); });
+      $("prevPageBtn").addEventListener("click", () => { if (state.currentPage > 1) { state.currentPage--; renderThreatTable(); } });
+      $("nextPageBtn").addEventListener("click", () => { state.currentPage++; renderThreatTable(); });
+      $("exportCsvBtn").addEventListener("click", exportFilteredCsv);
+
+      $("gtCsvInput").addEventListener("change", (e) => {
+        if (e.target.files?.[0]) {
+          handleGroundTruthCsvUpload(e.target.files[0]);
+          e.target.value = "";
+        }
+      });
+      $("includeReview").addEventListener("change", (e) => { state.includeReview = e.target.checked; refreshAllViews(); });
+      $("resetEvalBtn").addEventListener("click", () => {
+        state.customEval = null;
+        refreshAllViews();
+        showToast("Cleared evaluation", "info");
+      });
+
+      const creds = resolveSupabaseCredentials();
+      if (creds.url && creds.anonKey) {
+        urlInput.value = creds.url;
+        keyInput.value = creds.anonKey;
+        connectAndFetchSupabase(creds.url, creds.anonKey);
+      } else {
+        resetToDisconnected();
+      }
+    });
+  </script>
+</body>
+</html>

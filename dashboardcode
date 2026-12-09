@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Serverless SOC — Live Threat Detection Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            soc: {
+              bg: '#0b0f19',
+              card: '#111827',
+              cardHover: '#161f33',
+              border: '#1f2937',
+              accent: '#38bdf8',
+            },
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #0b0f19;
+      color: #f3f4f6;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .soc-card {
+      background-color: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 0.75rem;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0f19; }
+    ::-webkit-scrollbar-thumb { background: #1f2937; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #374151; }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <header class="sticky top-0 z-30 border-b border-[#1f2937] bg-[#0b0f19]/90 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="h-10 w-10 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Serverless Threat Detection SOC</h1>
+            <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
+              12-Rule Engine (R01–R12b)
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">Cloudflare Workers + Supabase Live Telemetry</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="relative">
+          <select id="fileFilterSelect" aria-label="Select Log File Scope"
+            class="appearance-none bg-[#111827] border border-[#1f2937] hover:border-slate-600 text-slate-200 text-xs sm:text-sm rounded-lg pl-3 pr-8 py-2 font-mono focus:outline-none focus:ring-2 focus:ring-sky-500/40">
+            <option value="ALL">All Files (0 lines)</option>
+          </select>
+          <svg class="w-4 h-4 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+
+        <div id="connectionBadge"
+          class="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border bg-slate-800/80 border-slate-700 text-slate-300">
+          <span id="connectionDot" class="h-2 w-2 rounded-full bg-slate-400"></span>
+          <span id="connectionLabel">Not Connected</span>
+        </div>
+
+        <button id="refreshBtn" type="button" title="Sync Now"
+          class="p-2 rounded-lg bg-[#111827] border border-[#1f2937] hover:bg-[#161f33] hover:border-slate-600 text-slate-300 transition">
+          <svg id="refreshIcon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+          </svg>
+        </button>
+
+        <button id="openConfigBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-lg shadow-sky-500/20 transition">
+          <span>Connect to Supabase</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section id="configDrawer" class="border-b border-[#1f2937] bg-[#0f1626]">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
+      <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
+        <div class="flex-1 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Connect to Supabase Live Database</h2>
+              <p class="text-xs text-slate-400 mt-0.5">
+                Paginates through all rows in <code class="font-mono text-sky-300">detected_threats</code> (ordered by <code class="font-mono text-sky-300">detected_at</code>) and streams Realtime inserts + 15s sync.
+              </p>
+            </div>
+            <button id="closeConfigBtn" type="button" class="text-slate-400 hover:text-white text-xs px-2.5 py-1 rounded-md border border-slate-700">
+              Hide ✕
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label for="supabaseUrlInput" class="block text-xs font-medium text-slate-300 mb-1">Supabase Project URL</label>
+              <input id="supabaseUrlInput" type="url" placeholder="https://your-project-ref.supabase.co"
+                class="w-full bg-[#0b0f19] border border-[#1f2937] focus:border-sky-500 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none" />
+            </div>
+            <div>
+              <label for="supabaseKeyInput" class="block text-xs font-medium text-slate-300 mb-1">Supabase Anon Public Key</label>
+              <input id="supabaseKeyInput" type="password" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                class="w-full bg-[#0b0f19] border border-[#1f2937] focus:border-sky-500 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none" />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button id="saveConnectBtn" type="button"
+              class="px-4 py-2 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
+              Connect Live
+            </button>
+            <button id="disconnectBtn" type="button"
+              class="px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+              Disconnect & Clear
+            </button>
+            <button id="copyShareLinkBtn" type="button"
+              class="px-3 py-2 rounded-lg text-xs font-medium bg-[#111827] hover:bg-[#161f33] text-sky-300 border border-[#1f2937] transition">
+              Copy Auto-Link URL
+            </button>
+          </div>
+          <p id="connectionErrorText" class="hidden text-xs font-mono text-rose-400 bg-rose-950/40 border border-rose-500/30 rounded-lg px-3 py-2"></p>
+        </div>
+
+        <div class="lg:w-[430px] soc-card p-4 bg-[#0b0f19]">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-slate-200">RLS & Realtime SQL for detected_threats</span>
+            <button id="copySqlBtn" type="button"
+              class="px-2.5 py-1 rounded-md text-[11px] font-mono bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
+              Copy SQL
+            </button>
+          </div>
+          <pre id="rlsSqlSnippet" class="text-[11px] font-mono text-slate-400 overflow-x-auto leading-relaxed bg-[#111827] p-2.5 rounded-lg border border-[#1f2937]">alter table public.detected_threats enable row level security;
+
+drop policy if exists "Allow anon read threats" on public.detected_threats;
+create policy "Allow anon read threats"
+  on public.detected_threats for select to anon using (true);
+
+alter publication supabase_realtime add table public.detected_threats;</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="notConnectedBanner" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+    <div class="soc-card p-6 border-sky-500/30 bg-gradient-to-r from-[#111827] to-[#0f172a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div class="space-y-1">
+        <h2 class="text-sm sm:text-base font-semibold text-white">Waiting for Supabase Connection</h2>
+        <p class="text-xs text-slate-400">
+          Click <strong class="text-slate-200">Connect to Supabase</strong> to load all rows from <code class="font-mono text-slate-300">detected_threats</code>.
+        </p>
+      </div>
+      <button id="bannerConnectBtn" type="button"
+        class="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
+        <span>Connect to Supabase</span>
+      </button>
+    </div>
+  </div>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="soc-card p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Log Lines Scope</span>
+          <span class="p-2 rounded-lg bg-sky-500/10 text-sky-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25H12" />
+            </svg>
+          </span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiLines" class="text-2xl sm:text-3xl font-bold font-mono text-white">0</span>
+          <span id="kpiScanCount" class="text-xs font-mono text-slate-400">across 0 files</span>
+        </div>
+        <p id="kpiLinesSub" class="mt-1.5 text-xs text-slate-400">Connect Supabase to load telemetry</p>
+      </div>
+
+      <div class="soc-card p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Total Threats Detected</span>
+          <span class="p-2 rounded-lg bg-rose-500/10 text-rose-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+            </svg>
+          </span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiThreats" class="text-2xl sm:text-3xl font-bold font-mono text-rose-400">0</span>
+          <span id="kpiThreatRate" class="text-xs font-mono text-slate-400">0.00 alerts/line</span>
+        </div>
+        <p id="kpiThreatsSub" class="mt-1.5 text-xs text-slate-400">0 HIGH/CRITICAL · 0 MEDIUM/LOW</p>
+      </div>
+
+      <div class="soc-card p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Unique Source IPs</span>
+          <span class="p-2 rounded-lg bg-emerald-500/10 text-emerald-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z" />
+            </svg>
+          </span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiUniqueIps" class="text-2xl sm:text-3xl font-bold font-mono text-emerald-400">0</span>
+          <span id="kpiUniqueSids" class="text-xs font-mono text-slate-400">0 SIDs</span>
+        </div>
+        <p id="kpiLatencySub" class="mt-1.5 text-xs text-slate-400">Distinct source_ip & session IDs</p>
+      </div>
+
+      <div class="soc-card p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Active Rules & Avg Risk</span>
+          <span class="p-2 rounded-lg bg-amber-500/10 text-amber-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6a7.5 7.5 0 107.5 7.5h-7.5V6z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5H21A7.5 7.5 0 0013.5 3v7.5z" />
+            </svg>
+          </span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiAvgRisk" class="text-2xl sm:text-3xl font-bold font-mono text-amber-300">0.0</span>
+          <span id="kpiRulesTriggered" class="text-xs font-mono text-slate-400">0 / 12 rules fired</span>
+        </div>
+        <p id="kpiHighCritCount" class="mt-1.5 text-xs text-slate-400">0 HIGH/CRITICAL · 0 MEDIUM/LOW</p>
+      </div>
+    </section>
+
+    <section class="soc-card p-5 sm:p-6">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#1f2937]">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-base font-semibold text-white">Detection Quality & Ground-Truth Evaluation</h2>
+            <span id="evalSourceBadge" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
+              No Ground-Truth CSV Loaded
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">
+            Upload <code class="font-mono text-slate-300">cybersecurity_intrusion_data.csv</code> (or any ground-truth CSV with <code class="font-mono text-slate-300">attack_detected</code> and <code class="font-mono text-slate-300">session_id</code>) to evaluate live alerts.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
+            <span>Upload Ground-Truth CSV</span>
+            <input id="gtCsvInput" type="file" accept=".csv" class="hidden" />
+          </label>
+          <button id="resetEvalBtn" type="button"
+            class="px-3 py-2 rounded-lg text-xs font-medium bg-[#0b0f19] hover:bg-[#161f33] text-slate-300 border border-[#1f2937] transition">
+            Clear Evaluation
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <div class="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="bg-[#0b0f19] border border-[#1f2937] rounded-xl p-4">
+            <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Precision</span>
+            <div id="metricPrecision" class="mt-1.5 text-2xl font-bold font-mono text-sky-400">—</div>
+            <p id="metricPrecisionFormula" class="mt-1 text-[11px] font-mono text-slate-500">TP / (TP + FP)</p>
+          </div>
+          <div class="bg-[#0b0f19] border border-[#1f2937] rounded-xl p-4">
+            <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Recall (TPR)</span>
+            <div id="metricRecall" class="mt-1.5 text-2xl font-bold font-mono text-emerald-400">—</div>
+            <p id="metricRecallFormula" class="mt-1 text-[11px] font-mono text-slate-500">TP / (TP + FN)</p>
+          </div>
+          <div class="bg-[#0b0f19] border border-[#1f2937] rounded-xl p-4">
+            <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">F1-Score</span>
+            <div id="metricF1" class="mt-1.5 text-2xl font-bold font-mono text-purple-400">—</div>
+            <p id="metricF1Formula" class="mt-1 text-[11px] font-mono text-slate-500">Harmonic Mean</p>
+          </div>
+          <div class="bg-[#0b0f19] border border-[#1f2937] rounded-xl p-4">
+            <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Accuracy</span>
+            <div id="metricAccuracy" class="mt-1.5 text-2xl font-bold font-mono text-amber-300">—</div>
+            <p id="metricAccuracyFormula" class="mt-1 text-[11px] font-mono text-slate-500">(TP + TN) / N</p>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 bg-[#0b0f19] border border-[#1f2937] rounded-xl p-4">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-xs font-semibold text-slate-200">Session-Level Confusion Matrix</span>
+            <span id="cmTotalLabel" class="text-[11px] font-mono text-slate-400">N = 0 sessions</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 text-center">
+            <div class="rounded-lg bg-emerald-500/10 border border-emerald-500/30 p-3">
+              <div class="text-[11px] font-mono text-emerald-300">True Positive (TP)</div>
+              <div id="cmTP" class="text-xl font-bold font-mono text-white mt-0.5">0</div>
+              <div class="text-[10px] text-slate-400">Attacks caught</div>
+            </div>
+            <div class="rounded-lg bg-rose-500/10 border border-rose-500/30 p-3">
+              <div class="text-[11px] font-mono text-rose-300">False Positive (FP)</div>
+              <div id="cmFP" class="text-xl font-bold font-mono text-white mt-0.5">0</div>
+              <div class="text-[10px] text-slate-400">Benign flagged</div>
+            </div>
+            <div class="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3">
+              <div class="text-[11px] font-mono text-amber-300">False Negative (FN)</div>
+              <div id="cmFN" class="text-xl font-bold font-mono text-white mt-0.5">0</div>
+              <div class="text-[10px] text-slate-400">Attacks missed</div>
+            </div>
+            <div class="rounded-lg bg-sky-500/10 border border-sky-500/30 p-3">
+              <div class="text-[11px] font-mono text-sky-300">True Negative (TN)</div>
+              <div id="cmTN" class="text-xl font-bold font-mono text-white mt-0.5">0</div>
+              <div class="text-[10px] text-slate-400">Benign cleared</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="lg:col-span-7 soc-card p-5 flex flex-col">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h3 class="text-sm font-semibold text-white">Detections by Threat Rule</h3>
+            <p class="text-xs text-slate-400">Trigger frequency by <code class="font-mono text-slate-300">threat_type</code></p>
+          </div>
+          <span id="ruleChartBadge" class="text-xs font-mono text-sky-400 bg-sky-500/10 border border-sky-500/20 px-2.5 py-1 rounded-md">
+            0 alerts
+          </span>
+        </div>
+        <div class="relative flex-1 min-h-[280px]">
+          <canvas id="ruleBreakdownChart"></canvas>
+        </div>
+      </div>
+
+      <div class="lg:col-span-5 flex flex-col gap-5">
+        <div class="soc-card p-5">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h3 class="text-sm font-semibold text-white">Severity Distribution</h3>
+              <p class="text-xs text-slate-400">CRITICAL · HIGH · MEDIUM · LOW</p>
+            </div>
+          </div>
+          <div class="relative h-[175px]">
+            <canvas id="severityChart"></canvas>
+          </div>
+        </div>
+
+        <div class="soc-card p-5 flex-1">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h3 class="text-sm font-semibold text-white">Alerts by Log File</h3>
+              <p class="text-xs text-slate-400">Grouped by <code class="font-mono text-slate-300">file_name</code></p>
+            </div>
+          </div>
+          <div class="relative h-[165px]">
+            <canvas id="latencyChart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="soc-card overflow-hidden">
+      <div class="p-5 border-b border-[#1f2937] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2">
+            <h3 class="text-base font-semibold text-white">Live Detected Threats Feed</h3>
+            <span id="tableCountBadge" class="px-2 py-0.5 rounded-md text-xs font-mono bg-slate-800 text-slate-300 border border-slate-700">
+              Showing 0 of 0
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-0.5">Live rows from <code class="font-mono text-slate-300">public.detected_threats</code></p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+          <input id="searchInput" type="text" placeholder="Search IP, SID_00061, evidence..."
+            class="bg-[#0b0f19] border border-[#1f2937] focus:border-sky-500 rounded-lg px-3 py-1.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none w-52 sm:w-60" />
+
+          <select id="severityFilter" aria-label="Filter by Severity"
+            class="bg-[#0b0f19] border border-[#1f2937] text-slate-200 text-xs rounded-lg px-3 py-1.5 font-mono focus:outline-none">
+            <option value="ALL">All Severities</option>
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+          </select>
+
+          <select id="ruleFilter" aria-label="Filter by Rule"
+            class="bg-[#0b0f19] border border-[#1f2937] text-slate-200 text-xs rounded-lg px-3 py-1.5 font-mono focus:outline-none max-w-[210px]">
+            <option value="ALL">All Rules</option>
+          </select>
+
+          <button id="exportCsvBtn" type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-[#1f2937] bg-[#0b0f19]/70 text-[11px] font-mono uppercase tracking-wider text-slate-400">
+              <th class="py-3 px-4">Detected At</th>
+              <th class="py-3 px-4">File</th>
+              <th class="py-3 px-4">Source IP</th>
+              <th class="py-3 px-4">Threat Type</th>
+              <th class="py-3 px-4">Severity</th>
+              <th class="py-3 px-4">Risk Score</th>
+              <th class="py-3 px-4">Raw Evidence</th>
+            </tr>
+          </thead>
+          <tbody id="threatsTableBody" class="divide-y divide-[#1f2937] text-xs">
+          </tbody>
+        </table>
+      </div>
+
+      <div class="px-5 py-3 border-t border-[#1f2937] bg-[#0b0f19]/50 flex items-center justify-between text-xs text-slate-400">
+        <span id="paginationInfo" class="font-mono">Page 1 of 1</span>
+        <div class="flex items-center gap-2">
+          <button id="prevPageBtn" type="button"
+            class="px-3 py-1 rounded-md bg-[#111827] border border-[#1f2937] hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed">
+            Previous
+          </button>
+          <button id="nextPageBtn" type="button"
+            class="px-3 py-1 rounded-md bg-[#111827] border border-[#1f2937] hover:border-slate-600 disabled:opacity-40 disabled:cursor-not-allowed">
+            Next
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const STORAGE_KEY_URL = "soc_supabase_url";
+    const STORAGE_KEY_ANON = "soc_supabase_anon_key";
+
+    const state = {
+      mode: "disconnected",
+      supabase: null,
+      realtimeChannel: null,
+      pollTimer: null,
+      threats: [],
+      selectedFile: "ALL",
+      searchQuery: "",
+      selectedSeverity: "ALL",
+      selectedRule: "ALL",
+      currentPage: 1,
+      pageSize: 25,
+      customEval: null,
+      charts: { rule: null, severity: null, fileBar: null },
+    };
+
+    function showToast(message, type = "info") {
+      const container = document.getElementById("toastContainer");
+      const toast = document.createElement("div");
+      const styles = {
+        success: "bg-emerald-950/90 border-emerald-500/40 text-emerald-200",
+        error: "bg-rose-950/90 border-rose-500/40 text-rose-200",
+        info: "bg-slate-900/95 border-sky-500/40 text-sky-200",
+      };
+      toast.className = `pointer-events-auto px-4 py-2.5 rounded-lg border text-xs font-medium shadow-xl backdrop-blur-md transition-all ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    function resolveSupabaseCredentials() {
+      const params = new URLSearchParams(window.location.search);
+      const queryUrl = params.get("supabaseUrl") || params.get("url");
+      const queryKey = params.get("supabaseKey") || params.get("key") || params.get("anonKey");
+
+      if (queryUrl && queryKey) {
+        localStorage.setItem(STORAGE_KEY_URL, queryUrl.trim());
+        localStorage.setItem(STORAGE_KEY_ANON, queryKey.trim());
+        window.history.replaceState({}, document.title, window.location.origin + window.location.pathname);
+      }
+
+      return {
+        url: (localStorage.getItem(STORAGE_KEY_URL) || "").trim().replace(/\/+$/, ""),
+        anonKey: (localStorage.getItem(STORAGE_KEY_ANON) || "").trim(),
+      };
+    }
+
+    function updateConnectionBadge(status, detailText = "") {
+      state.mode = status;
+      const badge = document.getElementById("connectionBadge");
+      const dot = document.getElementById("connectionDot");
+      const label = document.getElementById("connectionLabel");
+      const errBox = document.getElementById("connectionErrorText");
+      const banner = document.getElementById("notConnectedBanner");
+
+      if (status === "live") {
+        badge.className = "inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border bg-emerald-500/10 border-emerald-500/30 text-emerald-300";
+        dot.className = "h-2 w-2 rounded-full bg-emerald-400 animate-pulse";
+        label.textContent = "Supabase Live (Realtime)";
+        errBox.classList.add("hidden");
+        banner.classList.add("hidden");
+      } else if (status === "polling") {
+        badge.className = "inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border bg-sky-500/10 border-sky-500/30 text-sky-300";
+        dot.className = "h-2 w-2 rounded-full bg-sky-400 animate-pulse";
+        label.textContent = "Supabase Live (15s Sync)";
+        errBox.classList.add("hidden");
+        banner.classList.add("hidden");
+      } else if (status === "error") {
+        badge.className = "inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border bg-rose-500/10 border-rose-500/30 text-rose-300";
+        dot.className = "h-2 w-2 rounded-full bg-rose-400";
+        label.textContent = "Connection Error";
+        banner.classList.add("hidden");
+        if (detailText) {
+          errBox.textContent = detailText;
+          errBox.classList.remove("hidden");
+        }
+      } else {
+        badge.className = "inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border bg-slate-800/80 border-slate-700 text-slate-300";
+        dot.className = "h-2 w-2 rounded-full bg-slate-400";
+        label.textContent = "Not Connected";
+        errBox.classList.add("hidden");
+        banner.classList.remove("hidden");
+      }
+    }
+
+    // Fetch all rows across pages of 1,000 to bypass Supabase's 1,000-row per-request cap
+    async function fetchLatestFromSupabase(silent = false) {
+      if (!state.supabase) return;
+
+      const batchSize = 1000;
+      const maxRows = 100000;
+      let from = 0;
+      const allRows = [];
+
+      while (from < maxRows) {
+        const to = from + batchSize - 1;
+        const { data, error } = await state.supabase
+          .from("detected_threats")
+          .select("id,file_name,source_ip,threat_type,severity,risk_score,raw_evidence,detected_at")
+          .order("detected_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to);
+
+        if (error) {
+          throw new Error(`detected_threats query failed: ${error.message}`);
+        }
+
+        const chunk = data || [];
+        allRows.push(...chunk);
+
+        if (chunk.length < batchSize) {
+          break;
+        }
+        from += batchSize;
+      }
+
+      const prevCount = state.threats.length;
+      state.threats = allRows;
+      if (!silent || state.threats.length !== prevCount) {
+        refreshAllViews();
+      }
+    }
+
+    function startPollingFallback() {
+      stopPollingFallback();
+      state.pollTimer = setInterval(async () => {
+        try {
+          await fetchLatestFromSupabase(true);
+        } catch (err) {
+          console.warn("Sync warning:", err.message);
+        }
+      }, 15000);
+    }
+
+    function stopPollingFallback() {
+      if (state.pollTimer) {
+        clearInterval(state.pollTimer);
+        state.pollTimer = null;
+      }
+    }
+
+    async function connectAndFetchSupabase(url, anonKey) {
+      if (!url || !anonKey) {
+        resetToDisconnected();
+        return;
+      }
+      try {
+        if (!window.supabase || !window.supabase.createClient) {
+          throw new Error("Supabase JS SDK failed to load.");
+        }
+        if (state.realtimeChannel && state.supabase) {
+          await state.supabase.removeChannel(state.realtimeChannel);
+          state.realtimeChannel = null;
+        }
+        stopPollingFallback();
+
+        state.supabase = window.supabase.createClient(url, anonKey);
+        await fetchLatestFromSupabase(false);
+
+        updateConnectionBadge("polling");
+        subscribeToRealtime();
+        startPollingFallback();
+        document.getElementById("configDrawer").classList.add("hidden");
+        showToast(`Connected (${state.threats.length.toLocaleString()} threat rows loaded)`, "success");
+      } catch (err) {
+        state.threats = [];
+        document.getElementById("configDrawer").classList.remove("hidden");
+        updateConnectionBadge("error", `${err.message} — Check Project URL, anon key, and RLS SELECT policy.`);
+        refreshAllViews();
+        showToast("Supabase connection failed", "error");
+      }
+    }
+
+    function subscribeToRealtime() {
+      if (!state.supabase) return;
+      state.realtimeChannel = state.supabase
+        .channel("soc-live-feed-" + Date.now())
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "detected_threats" },
+          (payload) => {
+            if (payload.new && !state.threats.some((t) => String(t.id) === String(payload.new.id))) {
+              state.threats.unshift(payload.new);
+              refreshAllViews();
+            }
+          }
+        )
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") updateConnectionBadge("live");
+          else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") updateConnectionBadge("polling");
+        });
+    }
+
+    function resetToDisconnected() {
+      stopPollingFallback();
+      state.supabase = null;
+      state.threats = [];
+      state.customEval = null;
+      updateConnectionBadge("disconnected");
+      document.getElementById("configDrawer").classList.remove("hidden");
+      refreshAllViews();
+    }
+
+    function inferFileLines(fileName) {
+      const m = String(fileName || "").match(/(\d+)/);
+      return m ? Number(m[1]) : 0;
+    }
+
+    function getFilteredByFile() {
+      if (state.selectedFile === "ALL") return state.threats;
+      return state.threats.filter((t) => t.file_name === state.selectedFile);
+    }
+
+    function populateDropdownFilters() {
+      const fileSelect = document.getElementById("fileFilterSelect");
+      const ruleSelect = document.getElementById("ruleFilter");
+
+      const fileSet = new Set();
+      state.threats.forEach((t) => t.file_name && fileSet.add(t.file_name));
+
+      const filesArr = Array.from(fileSet);
+      const totalLinesAll = filesArr.reduce((sum, f) => sum + inferFileLines(f), 0);
+
+      const prevFile = state.selectedFile;
+      fileSelect.innerHTML = `<option value="ALL">All Files (${totalLinesAll.toLocaleString()} lines)</option>`;
+      filesArr.forEach((fname) => {
+        const lines = inferFileLines(fname);
+        const opt = document.createElement("option");
+        opt.value = fname;
+        opt.textContent = lines > 0 ? `${fname} (${lines.toLocaleString()} lines)` : fname;
+        fileSelect.appendChild(opt);
+      });
+      fileSelect.value = (prevFile === "ALL" || fileSet.has(prevFile)) ? prevFile : "ALL";
+      state.selectedFile = fileSelect.value;
+
+      const ruleSet = new Set();
+      state.threats.forEach((t) => t.threat_type && ruleSet.add(t.threat_type));
+      const prevRule = state.selectedRule;
+      ruleSelect.innerHTML = `<option value="ALL">All Rules (${ruleSet.size})</option>`;
+      Array.from(ruleSet).sort().forEach((rule) => {
+        const opt = document.createElement("option");
+        opt.value = rule;
+        opt.textContent = rule;
+        ruleSelect.appendChild(opt);
+      });
+      ruleSelect.value = (prevRule === "ALL" || ruleSet.has(prevRule)) ? prevRule : "ALL";
+      state.selectedRule = ruleSelect.value;
+    }
+
+    function updateKpiCards(threats) {
+      const uniqueFiles = new Set(threats.map((t) => t.file_name).filter(Boolean));
+      const totalLines = Array.from(uniqueFiles).reduce((sum, f) => sum + inferFileLines(f), 0);
+      const totalThreats = threats.length;
+
+      document.getElementById("kpiLines").textContent = totalLines.toLocaleString();
+      document.getElementById("kpiScanCount").textContent = `across ${uniqueFiles.size} file${uniqueFiles.size === 1 ? "" : "s"}`;
+      document.getElementById("kpiLinesSub").textContent =
+        state.mode === "disconnected" ? "Connect Supabase to load telemetry" : Array.from(uniqueFiles).join(", ") || "No file_name";
+
+      document.getElementById("kpiThreats").textContent = totalThreats.toLocaleString();
+      document.getElementById("kpiThreatRate").textContent = totalLines > 0 ? `${(totalThreats / totalLines).toFixed(2)} alerts/line` : "0.00 alerts/line";
+
+      const highCrit = threats.filter((t) => ["HIGH", "CRITICAL"].includes((t.severity || "").toUpperCase())).length;
+      const medLow = totalThreats - highCrit;
+      document.getElementById("kpiThreatsSub").textContent = `${highCrit.toLocaleString()} urgent · ${medLow.toLocaleString()} medium/low`;
+
+      const uniqueIps = new Set(threats.map((t) => t.source_ip).filter(Boolean)).size;
+      const uniqueSids = new Set(
+        threats
+          .map((t) => (String(t.raw_evidence || "").match(/\b(SID_\d+)\b/i) || [])[1])
+          .filter(Boolean)
+      ).size;
+      document.getElementById("kpiUniqueIps").textContent = uniqueIps.toLocaleString();
+      document.getElementById("kpiUniqueSids").textContent = `${uniqueSids.toLocaleString()} SIDs`;
+
+      const avgRisk = totalThreats > 0
+        ? threats.reduce((sum, t) => sum + (Number(t.risk_score) || 0), 0) / totalThreats
+        : 0;
+      const uniqueRules = new Set(threats.map((t) => t.threat_type).filter(Boolean)).size;
+      document.getElementById("kpiAvgRisk").textContent = avgRisk.toFixed(1);
+      document.getElementById("kpiRulesTriggered").textContent = `${uniqueRules} / 12 rules fired`;
+      document.getElementById("kpiHighCritCount").textContent = `${highCrit.toLocaleString()} HIGH/CRITICAL · ${medLow.toLocaleString()} MEDIUM/LOW`;
+    }
+
+    function renderEvaluationMetrics() {
+      if (!state.customEval) {
+        document.getElementById("evalSourceBadge").textContent = "No Ground-Truth CSV Loaded";
+        document.getElementById("metricPrecision").textContent = "—";
+        document.getElementById("metricRecall").textContent = "—";
+        document.getElementById("metricF1").textContent = "—";
+        document.getElementById("metricAccuracy").textContent = "—";
+        document.getElementById("cmTP").textContent = "0";
+        document.getElementById("cmFP").textContent = "0";
+        document.getElementById("cmFN").textContent = "0";
+        document.getElementById("cmTN").textContent = "0";
+        document.getElementById("cmTotalLabel").textContent = "N = 0 sessions";
+        return;
+      }
+      const ev = state.customEval;
+      const total = ev.tp + ev.fp + ev.fn + ev.tn;
+      const prec = ev.tp + ev.fp > 0 ? ev.tp / (ev.tp + ev.fp) : 0;
+      const rec = ev.tp + ev.fn > 0 ? ev.tp / (ev.tp + ev.fn) : 0;
+      const f1 = prec + rec > 0 ? (2 * prec * rec) / (prec + rec) : 0;
+      const acc = total > 0 ? (ev.tp + ev.tn) / total : 0;
+
+      document.getElementById("evalSourceBadge").textContent = ev.label;
+      document.getElementById("metricPrecision").textContent = `${(prec * 100).toFixed(2)}%`;
+      document.getElementById("metricPrecisionFormula").textContent = `${ev.tp} / (${ev.tp} + ${ev.fp})`;
+      document.getElementById("metricRecall").textContent = `${(rec * 100).toFixed(2)}%`;
+      document.getElementById("metricRecallFormula").textContent = `${ev.tp} / (${ev.tp} + ${ev.fn})`;
+      document.getElementById("metricF1").textContent = `${(f1 * 100).toFixed(2)}%`;
+      document.getElementById("metricAccuracy").textContent = `${(acc * 100).toFixed(2)}%`;
+      document.getElementById("metricAccuracyFormula").textContent = `(${ev.tp} + ${ev.tn}) / ${total}`;
+      document.getElementById("cmTP").textContent = ev.tp.toLocaleString();
+      document.getElementById("cmFP").textContent = ev.fp.toLocaleString();
+      document.getElementById("cmFN").textContent = ev.fn.toLocaleString();
+      document.getElementById("cmTN").textContent = ev.tn.toLocaleString();
+      document.getElementById("cmTotalLabel").textContent = `N = ${total.toLocaleString()} sessions`;
+    }
+
+    function handleGroundTruthCsvUpload(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const rows = String(e.target.result || "").split(/\r?\n/).filter((r) => r.trim().length > 0);
+          if (rows.length < 2) throw new Error("CSV file appears empty.");
+          const headers = rows[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
+          const sidIdx = headers.indexOf("session_id");
+          const labelIdx = headers.indexOf("attack_detected");
+          if (labelIdx === -1 || sidIdx === -1) {
+            throw new Error("CSV must include 'session_id' and 'attack_detected'.");
+          }
+
+          const threats = getFilteredByFile();
+          const flaggedSids = new Set();
+          threats.forEach((t) => {
+            const m = String(t.raw_evidence || "").match(/\b(SID_\d+)\b/i);
+            if (m) flaggedSids.add(m[1].toUpperCase());
+          });
+
+          let tp = 0, fp = 0, fn = 0, tn = 0;
+          for (let i = 1; i < rows.length; i++) {
+            const cols = rows[i].split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+            if (cols.length <= Math.max(sidIdx, labelIdx)) continue;
+            const yTrue = Number(cols[labelIdx]) === 1 ? 1 : 0;
+            const sid = cols[sidIdx].toUpperCase();
+            const yPred = flaggedSids.has(sid) ? 1 : 0;
+            if (yPred === 1 && yTrue === 1) tp++;
+            else if (yPred === 1 && yTrue === 0) fp++;
+            else if (yPred === 0 && yTrue === 1) fn++;
+            else tn++;
+          }
+
+          state.customEval = { label: `${file.name} (${(tp + fp + fn + tn).toLocaleString()} rows)`, tp, fp, fn, tn };
+          renderEvaluationMetrics();
+          showToast(`Evaluated ${(tp + fp + fn + tn).toLocaleString()} rows against live threats`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function renderCharts(threats) {
+      const ruleCounts = {};
+      threats.forEach((t) => {
+        const k = t.threat_type || "Unknown";
+        ruleCounts[k] = (ruleCounts[k] || 0) + 1;
+      });
+      const sortedRules = Object.entries(ruleCounts).sort((a, b) => b[1] - a[1]);
+      document.getElementById("ruleChartBadge").textContent = `${threats.length.toLocaleString()} alerts`;
+
+      const ruleCtx = document.getElementById("ruleBreakdownChart").getContext("2d");
+      if (state.charts.rule) state.charts.rule.destroy();
+      state.charts.rule = new Chart(ruleCtx, {
+        type: "bar",
+        data: {
+          labels: sortedRules.map(([k]) => k),
+          datasets: [{
+            label: "Alerts",
+            data: sortedRules.map(([, v]) => v),
+            backgroundColor: ["rgba(56,189,248,0.8)", "rgba(251,191,36,0.8)", "rgba(168,85,247,0.8)", "rgba(244,63,94,0.8)", "rgba(52,211,153,0.8)", "rgba(249,115,22,0.8)", "rgba(148,163,184,0.8)"],
+            borderRadius: 6,
+            barThickness: 22,
+          }],
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { color: "#1f2937" }, ticks: { color: "#9ca3af", font: { family: "JetBrains Mono", size: 11 } } },
+            y: { grid: { display: false }, ticks: { color: "#e5e7eb", font: { family: "JetBrains Mono", size: 11 } } },
+          },
+        },
+      });
+
+      const sevOrder = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+      const sevCounts = sevOrder.map((s) => threats.filter((t) => (t.severity || "").toUpperCase() === s).length);
+      const sevCtx = document.getElementById("severityChart").getContext("2d");
+      if (state.charts.severity) state.charts.severity.destroy();
+      state.charts.severity = new Chart(sevCtx, {
+        type: "doughnut",
+        data: {
+          labels: sevOrder,
+          datasets: [{
+            data: sevCounts,
+            backgroundColor: ["#ef4444", "#f97316", "#eab308", "#38bdf8"],
+            borderColor: "#111827",
+            borderWidth: 3,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: "66%",
+          plugins: {
+            legend: { position: "right", labels: { color: "#d1d5db", padding: 14, font: { family: "JetBrains Mono", size: 11 } } },
+          },
+        },
+      });
+
+      const fileCounts = {};
+      threats.forEach((t) => {
+        const f = t.file_name || "unknown";
+        fileCounts[f] = (fileCounts[f] || 0) + 1;
+      });
+      const fileEntries = Object.entries(fileCounts);
+      const fileCtx = document.getElementById("latencyChart").getContext("2d");
+      if (state.charts.fileBar) state.charts.fileBar.destroy();
+      state.charts.fileBar = new Chart(fileCtx, {
+        type: "bar",
+        data: {
+          labels: fileEntries.map(([k]) => k),
+          datasets: [{
+            label: "Alerts",
+            data: fileEntries.map(([, v]) => v),
+            backgroundColor: "rgba(52, 211, 153, 0.75)",
+            borderRadius: 6,
+            maxBarThickness: 42,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: "#9ca3af", font: { family: "JetBrains Mono", size: 10 } } },
+            y: { grid: { color: "#1f2937" }, ticks: { color: "#9ca3af", font: { family: "JetBrains Mono", size: 10 } } },
+          },
+        },
+      });
+    }
+
+    function getFilteredTableRows() {
+      const q = state.searchQuery.trim().toLowerCase();
+      return getFilteredByFile().filter((t) => {
+        if (state.selectedSeverity !== "ALL" && (t.severity || "").toUpperCase() !== state.selectedSeverity) return false;
+        if (state.selectedRule !== "ALL" && t.threat_type !== state.selectedRule) return false;
+        if (q) {
+          const hay = `${t.file_name || ""} ${t.source_ip || ""} ${t.threat_type || ""} ${t.raw_evidence || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function severityBadgeHtml(sev) {
+      const s = (sev || "MEDIUM").toUpperCase();
+      const map = {
+        CRITICAL: "bg-red-500/15 text-red-300 border-red-500/30",
+        HIGH: "bg-orange-500/15 text-orange-300 border-orange-500/30",
+        MEDIUM: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+        LOW: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+      };
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border ${map[s] || map.MEDIUM}">${s}</span>`;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&")
+        .replace(/</g, "<")
+        .replace(/>/g, ">")
+        .replace(/"/g, "");
+    }
+
+    function renderThreatTable() {
+      const rows = getFilteredTableRows();
+      const totalPages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+      if (state.currentPage > totalPages) state.currentPage = totalPages;
+
+      const startIdx = (state.currentPage - 1) * state.pageSize;
+      const pageRows = rows.slice(startIdx, startIdx + state.pageSize);
+
+      document.getElementById("tableCountBadge").textContent = `Showing ${pageRows.length} of ${rows.length.toLocaleString()}`;
+      document.getElementById("paginationInfo").textContent = `Page ${state.currentPage} of ${totalPages}`;
+      document.getElementById("prevPageBtn").disabled = state.currentPage <= 1;
+      document.getElementById("nextPageBtn").disabled = state.currentPage >= totalPages;
+
+      const tbody = document.getElementById("threatsTableBody");
+      if (pageRows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-slate-400 font-mono text-xs">${
+          state.mode === "disconnected" ? "Click 'Connect to Supabase' to load rows." : "No matching threat rows."
+        }</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = pageRows.map((t) => {
+        const ts = t.detected_at
+          ? new Date(t.detected_at).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "—";
+        const score = Math.min(100, Math.max(0, Number(t.risk_score) || 0));
+        const barColor = score >= 90 ? "bg-red-500" : score >= 80 ? "bg-orange-500" : "bg-amber-400";
+
+        return `
+          <tr class="hover:bg-[#161f33]/70 transition">
+            <td class="py-3 px-4 font-mono text-slate-400 whitespace-nowrap">${escapeHtml(ts)}</td>
+            <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">${escapeHtml(t.file_name)}</td>
+            <td class="py-3 px-4 font-mono text-sky-300 whitespace-nowrap">${escapeHtml(t.source_ip)}</td>
+            <td class="py-3 px-4 font-medium text-slate-100 whitespace-nowrap">${escapeHtml(t.threat_type)}</td>
+            <td class="py-3 px-4 whitespace-nowrap">${severityBadgeHtml(t.severity)}</td>
+            <td class="py-3 px-4 whitespace-nowrap">
+              <div class="flex items-center gap-2">
+                <div class="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div class="h-full ${barColor}" style="width: ${score}%"></div>
+                </div>
+                <span class="font-mono text-slate-300">${score}</span>
+              </div>
+            </td>
+            <td class="py-3 px-4 font-mono text-slate-400 max-w-md truncate" title="${escapeHtml(t.raw_evidence)}">${escapeHtml(t.raw_evidence)}</td>
+          </tr>`;
+      }).join("");
+    }
+
+    function exportFilteredCsv() {
+      const rows = getFilteredTableRows();
+      if (!rows.length) {
+        showToast("No rows to export", "error");
+        return;
+      }
+      const headers = ["id", "file_name", "source_ip", "threat_type", "severity", "risk_score", "raw_evidence", "detected_at"];
+      const csv = [headers.join(","), ...rows.map((r) => headers.map((h) => `"${String(r[h] ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `detected_threats_${state.selectedFile}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${rows.length.toLocaleString()} rows`, "success");
+    }
+
+    function copyTextToClipboard(text, successMsg) {
+      navigator.clipboard?.writeText(text).then(() => showToast(successMsg, "success")).catch(() => {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast(successMsg, "success");
+      });
+    }
+
+    function refreshAllViews() {
+      populateDropdownFilters();
+      const threats = getFilteredByFile();
+      updateKpiCards(threats);
+      renderEvaluationMetrics();
+      renderCharts(threats);
+      renderThreatTable();
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      const drawer = document.getElementById("configDrawer");
+      const urlInput = document.getElementById("supabaseUrlInput");
+      const keyInput = document.getElementById("supabaseKeyInput");
+
+      document.getElementById("openConfigBtn").addEventListener("click", () => drawer.classList.toggle("hidden"));
+      document.getElementById("bannerConnectBtn").addEventListener("click", () => { drawer.classList.remove("hidden"); urlInput.focus(); });
+      document.getElementById("closeConfigBtn").addEventListener("click", () => drawer.classList.add("hidden"));
+
+      document.getElementById("saveConnectBtn").addEventListener("click", () => {
+        const url = urlInput.value.trim().replace(/\/+$/, "");
+        const key = keyInput.value.trim();
+        if (!url || !key) {
+          showToast("Enter both Supabase Project URL and Anon Key", "error");
+          return;
+        }
+        localStorage.setItem(STORAGE_KEY_URL, url);
+        localStorage.setItem(STORAGE_KEY_ANON, key);
+        connectAndFetchSupabase(url, key);
+      });
+
+      document.getElementById("disconnectBtn").addEventListener("click", async () => {
+        localStorage.removeItem(STORAGE_KEY_URL);
+        localStorage.removeItem(STORAGE_KEY_ANON);
+        urlInput.value = "";
+        keyInput.value = "";
+        if (state.realtimeChannel && state.supabase) {
+          await state.supabase.removeChannel(state.realtimeChannel);
+          state.realtimeChannel = null;
+        }
+        resetToDisconnected();
+        showToast("Disconnected", "info");
+      });
+
+      document.getElementById("copyShareLinkBtn").addEventListener("click", () => {
+        const url = urlInput.value.trim();
+        const key = keyInput.value.trim();
+        if (!url || !key) {
+          showToast("Enter URL and Anon Key first", "error");
+          return;
+        }
+        const shareUrl = `${window.location.origin + window.location.pathname}?supabaseUrl=${encodeURIComponent(url)}&supabaseKey=${encodeURIComponent(key)}`;
+        copyTextToClipboard(shareUrl, "Copied auto-link URL");
+      });
+
+      document.getElementById("copySqlBtn").addEventListener("click", () => {
+        copyTextToClipboard(document.getElementById("rlsSqlSnippet").textContent, "Copied SQL");
+      });
+
+      document.getElementById("refreshBtn").addEventListener("click", async () => {
+        if (!state.supabase) {
+          drawer.classList.remove("hidden");
+          showToast("Connect to Supabase first", "info");
+          return;
+        }
+        try {
+          await fetchLatestFromSupabase(false);
+          showToast(`Synced ${state.threats.length.toLocaleString()} rows`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
+      document.getElementById("fileFilterSelect").addEventListener("change", (e) => { state.selectedFile = e.target.value; state.currentPage = 1; refreshAllViews(); });
+      document.getElementById("searchInput").addEventListener("input", (e) => { state.searchQuery = e.target.value; state.currentPage = 1; renderThreatTable(); });
+      document.getElementById("severityFilter").addEventListener("change", (e) => { state.selectedSeverity = e.target.value; state.currentPage = 1; renderThreatTable(); });
+      document.getElementById("ruleFilter").addEventListener("change", (e) => { state.selectedRule = e.target.value; state.currentPage = 1; renderThreatTable(); });
+      document.getElementById("prevPageBtn").addEventListener("click", () => { if (state.currentPage > 1) { state.currentPage--; renderThreatTable(); } });
+      document.getElementById("nextPageBtn").addEventListener("click", () => { state.currentPage++; renderThreatTable(); });
+      document.getElementById("exportCsvBtn").addEventListener("click", exportFilteredCsv);
+
+      document.getElementById("gtCsvInput").addEventListener("change", (e) => {
+        if (e.target.files?.[0]) {
+          handleGroundTruthCsvUpload(e.target.files[0]);
+          e.target.value = "";
+        }
+      });
+
+      document.getElementById("resetEvalBtn").addEventListener("click", () => {
+        state.customEval = null;
+        renderEvaluationMetrics();
+        showToast("Cleared evaluation", "info");
+      });
+
+      const creds = resolveSupabaseCredentials();
+      if (creds.url && creds.anonKey) {
+        urlInput.value = creds.url;
+        keyInput.value = creds.anonKey;
+        connectAndFetchSupabase(creds.url, creds.anonKey);
+      } else {
+        resetToDisconnected();
+      }
+    });
+  </script>
+</body>
+</html>

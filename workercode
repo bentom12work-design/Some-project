@@ -1,0 +1,419 @@
+/**
+ * Welcome to Cloudflare Workers! This is your first worker.
+ *
+ * - Run "npm run dev" in your terminal to start a development server
+ * - Open a browser tab at http://localhost:8787/ to see your worker in action
+ * - Run "npm run deploy" to publish your worker
+ *
+ * Learn more at https://developers.cloudflare.com/workers/
+ */
+
+
+
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method !== "POST") {
+      return new Response("Enterprise Serverless Log Threat Scanner is running.", {
+        status: 200,
+      });
+    }
+
+    // 1. Verify Bearer token sent by Supabase Database Webhook / caller
+    const authHeader = request.headers.get("Authorization");
+    if (!env.WEBHOOK_SECRET || authHeader !== `Bearer ${env.WEBHOOK_SECRET}`) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) {
+      return new Response(
+        JSON.stringify({
+          status: "config_error",
+          error: "Missing SUPABASE_URL or SUPABASE_SERVICE_KEY in Worker secrets",
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const supabaseUrl = env.SUPABASE_URL.trim().replace(/\/+$/, "");
+    const serviceKey = env.SUPABASE_SERVICE_KEY.trim();
+
+    const startTime = performance.now();
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return new Response("Invalid JSON payload", { status: 400 });
+    }
+
+    const record = payload?.record;
+    if (!record || record.bucket_id !== "incoming-logs" || !record.name) {
+      return new Response(
+        JSON.stringify({ status: "ignored", reason: "Not incoming-logs object" }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }
+      );
+    }
+
+    // 2. Download uploaded log file from Supabase Storage
+    const encodedPath = record.name
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+    const downloadUrl = `${supabaseUrl}/storage/v1/object/${record.bucket_id}/${encodedPath}`;
+
+    const fileRes = await fetch(downloadUrl, {
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+      },
+    });
+
+    if (!fileRes.ok) {
+      const errText = await fileRes.text();
+      return new Response(
+        JSON.stringify({
+          status: "storage_download_failed",
+          http_status: fileRes.status,
+          error: errText,
+        }),
+        { status: 502, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const logText = await fileRes.text();
+    const lines = logText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+
+    // 3. Enterprise Multi-Rule Detection Engine (R01 - R12)
+    const threats = [];
+    const ruleBreakdown = {};
+    const failedAuthByIp = {};
+    const errorCountByIp = {};
+
+    const sqliPattern =
+      /(' OR '1'='1|\bOR\s+1=1\b|\bUNION\s+SELECT\b|\bSELECT\s+.+\s+FROM\b|\bDROP\s+TABLE\b|\bINSERT\s+INTO\b|--|\/\*)/i;
+    const xssCodePattern =
+      /(<script\b|javascript:|onerror\s*=|onload\s*=|\beval\s*\(|base64_decode\s*\(|\$\{[^}]+\})/i;
+    const pathRcePattern =
+      /(\/etc\/passwd|\/etc\/shadow|win\.ini|\.\.\/|\.\.\\|cmd\.exe|\/bin\/sh|\bpowershell\b)/i;
+    const scannerToolPattern =
+      /\b(sqlmap|nikto|nmap|masscan|dirbuster|gobuster|wpscan|hydra|curl|python-requests)\b/i;
+    const failedAuthTextPattern =
+      /(Failed password|Invalid user|401 Unauthorized|authentication failure)/gi;
+    const httpErrorPattern = /\s(403|404|500|502|503)\s/;
+    const ipPattern =
+      /\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b/;
+
+    function recordThreat(entry) {
+      threats.push(entry);
+      ruleBreakdown[entry.threat_type] = (ruleBreakdown[entry.threat_type] || 0) + 1;
+    }
+
+    function extractNumber(line, key) {
+      const match = line.match(new RegExp(`\\b${key}=([-+]?\\d+(?:\\.\\d+)?)`, "i"));
+      return match ? Number(match[1]) : null;
+    }
+
+    function extractToken(line, key) {
+      const match = line.match(new RegExp(`\\b${key}=([^\\s]+)`, "i"));
+      return match ? match[1] : null;
+    }
+
+    for (const line of lines) {
+      const ipMatch = line.match(ipPattern);
+      const sourceIp = ipMatch ? ipMatch[0] : "unknown";
+      const sessionId = extractToken(line, "session");
+      const lineTag = sessionId ? `[${sessionId}] ` : "";
+
+      // R01: SQL Injection
+      if (sqliPattern.test(line)) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R01: SQL Injection Signature",
+          severity: "CRITICAL",
+          risk_score: 95,
+          raw_evidence: `${lineTag}${line.slice(0, 220)}`,
+        });
+      }
+
+      // R02: XSS / Script / Code Injection
+      if (xssCodePattern.test(line)) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R02: XSS / Code Injection",
+          severity: "CRITICAL",
+          risk_score: 92,
+          raw_evidence: `${lineTag}${line.slice(0, 220)}`,
+        });
+      }
+
+      // R03: Path Traversal / OS Command Execution
+      if (pathRcePattern.test(line)) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R03: Path Traversal / RCE",
+          severity: "CRITICAL",
+          risk_score: 96,
+          raw_evidence: `${lineTag}${line.slice(0, 220)}`,
+        });
+      }
+
+      // R04: Scanner / Offensive Tooling
+      if (scannerToolPattern.test(line)) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R04: Scanner / Automated Tooling",
+          severity: "HIGH",
+          risk_score: 88,
+          raw_evidence: `${lineTag}${line.slice(0, 220)}`,
+        });
+      }
+
+      // Parse structured session telemetry when present
+      const failedLoginsAttr = extractNumber(line, "failed_logins");
+      const loginAttemptsAttr = extractNumber(line, "attempts");
+      const ipRepAttr = extractNumber(line, "rep");
+      const unusualTimeAttr = extractNumber(line, "unusual_time");
+      const pktSizeAttr = extractNumber(line, "pkt");
+      const durationAttr = extractNumber(line, "dur");
+      const encAttr = extractToken(line, "enc");
+      const browserAttr = extractToken(line, "browser");
+
+      const authMatches = line.match(failedAuthTextPattern);
+      const lineAuthFailures = Math.max(
+        failedLoginsAttr ?? 0,
+        authMatches ? authMatches.length : 0
+      );
+
+      if (lineAuthFailures > 0) {
+        failedAuthByIp[sourceIp] = (failedAuthByIp[sourceIp] || 0) + lineAuthFailures;
+      }
+
+      // R05: Repeated Failed Authentication / Credential Spike
+      if (lineAuthFailures >= 3) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R05: Repeated Failed Logins",
+          severity: "HIGH",
+          risk_score: 84,
+          raw_evidence: `${lineTag}failed_logins=${lineAuthFailures} from ${sourceIp}`,
+        });
+      }
+
+      // R06: High Login Attempt Burst
+      if (loginAttemptsAttr !== null && loginAttemptsAttr >= 8) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R06: High Login Attempt Volume",
+          severity: "HIGH",
+          risk_score: 80,
+          raw_evidence: `${lineTag}attempts=${loginAttemptsAttr}, failed_logins=${lineAuthFailures ?? 0}`,
+        });
+      }
+
+      // R07: High-Risk IP Reputation + Auth Failures
+      if (ipRepAttr !== null && ipRepAttr >= 0.5 && lineAuthFailures >= 2) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R07: High-Risk IP + Auth Failures",
+          severity: "HIGH",
+          risk_score: 85,
+          raw_evidence: `${lineTag}rep=${ipRepAttr}, failed_logins=${lineAuthFailures}`,
+        });
+      }
+
+      // R08: Weak/Unencrypted Protocol + Anomalous Auth/Session Activity
+      const weakEnc = encAttr === "NONE" || encAttr === "DES";
+      if (
+        weakEnc &&
+        lineAuthFailures >= 2 &&
+        ((loginAttemptsAttr !== null && loginAttemptsAttr >= 5) || unusualTimeAttr === 1)
+      ) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R08: Weak Crypto + Anomalous Session",
+          severity: "MEDIUM",
+          risk_score: 72,
+          raw_evidence: `${lineTag}enc=${encAttr}, attempts=${loginAttemptsAttr ?? 0}, failed_logins=${lineAuthFailures}`,
+        });
+      }
+
+      // R09: Off-Hours / Unusual Time Access + Auth/Attempt Anomaly
+      if (unusualTimeAttr === 1 && (lineAuthFailures >= 2 || (loginAttemptsAttr !== null && loginAttemptsAttr >= 6))) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R09: Unusual Time Access Anomaly",
+          severity: "MEDIUM",
+          risk_score: 70,
+          raw_evidence: `${lineTag}unusual_time=1, failed_logins=${lineAuthFailures}, attempts=${loginAttemptsAttr ?? 0}`,
+        });
+      }
+
+      // R10: Unknown / Non-Standard Client + Risk Indicator
+      if (
+        browserAttr === "Unknown" &&
+        (lineAuthFailures >= 2 || (ipRepAttr !== null && ipRepAttr >= 0.6))
+      ) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R10: Unknown Client + Risk Signal",
+          severity: "MEDIUM",
+          risk_score: 68,
+          raw_evidence: `${lineTag}browser=Unknown, rep=${ipRepAttr ?? 0}, failed_logins=${lineAuthFailures}`,
+        });
+      }
+
+      // R11: Abnormal Packet / Session Duration with Elevated Reputation Risk
+      if (
+        ipRepAttr !== null &&
+        ipRepAttr >= 0.45 &&
+        pktSizeAttr !== null &&
+        durationAttr !== null &&
+        ((pktSizeAttr >= 1200 && durationAttr < 10) || durationAttr >= 4000)
+      ) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: sourceIp,
+          threat_type: "R11: Abnormal Packet/Duration Pattern",
+          severity: "MEDIUM",
+          risk_score: 66,
+          raw_evidence: `${lineTag}pkt=${pktSizeAttr}, dur=${durationAttr}s, rep=${ipRepAttr}`,
+        });
+      }
+
+      // Track HTTP 4xx/5xx error responses for R12
+      if (httpErrorPattern.test(line)) {
+        errorCountByIp[sourceIp] = (errorCountByIp[sourceIp] || 0) + 1;
+      }
+    }
+
+    // R12a: Per-IP Brute-Force Aggregation (>= 5 failed auth events)
+    for (const [ip, count] of Object.entries(failedAuthByIp)) {
+      if (count >= 5) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: ip,
+          threat_type: "R12a: IP Brute-Force Campaign",
+          severity: "HIGH",
+          risk_score: 86,
+          raw_evidence: `${count} aggregated failed authentication events from ${ip}`,
+        });
+      }
+    }
+
+    // R12b: Per-IP HTTP Error Burst / Reconnaissance (>= 15 errors)
+    for (const [ip, count] of Object.entries(errorCountByIp)) {
+      if (count >= 15) {
+        recordThreat({
+          file_name: record.name,
+          source_ip: ip,
+          threat_type: "R12b: IP Reconnaissance / Error Burst",
+          severity: "MEDIUM",
+          risk_score: 65,
+          raw_evidence: `${count} HTTP 4xx/5xx error responses from ${ip}`,
+        });
+      }
+    }
+
+    const latencyMs = Number((performance.now() - startTime).toFixed(2));
+
+    const dbHeaders = {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "Content-Type": "application/json",
+      Prefer: "return=minimal",
+    };
+
+    // 4. Persist threats & send alert for HIGH / CRITICAL findings
+    if (threats.length > 0) {
+      const threatRes = await fetch(`${supabaseUrl}/rest/v1/detected_threats`, {
+        method: "POST",
+        headers: dbHeaders,
+        body: JSON.stringify(threats),
+      });
+
+      if (!threatRes.ok) {
+        const errBody = await threatRes.text();
+        return new Response(
+          JSON.stringify({
+            status: "db_error_threats",
+            http_status: threatRes.status,
+            error: errBody,
+          }),
+          { status: 500, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const urgentThreats = threats.filter(
+        (t) => t.severity === "HIGH" || t.severity === "CRITICAL"
+      );
+      if (urgentThreats.length > 0 && env.ALERT_WEBHOOK_URL) {
+        const alertText = [
+          `🚨 **Enterprise Threat Alert** | File: \`${record.name}\``,
+          `Urgent Findings: **${urgentThreats.length}** (Total Alerts: ${threats.length}) | Latency: **${latencyMs} ms**`,
+          ...urgentThreats
+            .slice(0, 6)
+            .map((t) => `• [${t.severity}] ${t.threat_type} — IP \`${t.source_ip}\` (Risk: ${t.risk_score})`),
+        ].join("\n");
+
+        const alertTask = fetch(env.ALERT_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: alertText }),
+        }).catch((err) => console.error("Alert webhook error:", err));
+
+        ctx.waitUntil(alertTask);
+      }
+    }
+
+    // 5. Record scan performance metrics in scan_benchmarks
+    const benchRes = await fetch(`${supabaseUrl}/rest/v1/scan_benchmarks`, {
+      method: "POST",
+      headers: dbHeaders,
+      body: JSON.stringify({
+        file_name: record.name,
+        lines_processed: lines.length,
+        threats_found: threats.length,
+        latency_ms: latencyMs,
+      }),
+    });
+
+    if (!benchRes.ok) {
+      const errBody = await benchRes.text();
+      return new Response(
+        JSON.stringify({
+          status: "db_error_benchmarks",
+          http_status: benchRes.status,
+          error: errBody,
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        status: "completed",
+        file: record.name,
+        lines_processed: lines.length,
+        threats_found: threats.length,
+        rule_breakdown: ruleBreakdown,
+        latency_ms: latencyMs,
+      }),
+      {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }
+    );
+  },
+};
